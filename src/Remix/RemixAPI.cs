@@ -606,7 +606,7 @@ namespace UnityRemix
         /// 0..1), saturation (mix(mean, c, s); 1 none), contrast (mix(c, c*c, k); 0 none), and
         /// chromaticAberration (red right and blue left of green, a fraction of the output's width, at most 1/240).
         /// </summary>
-        public const int REMIXAPI_STRUCT_TYPE_MATERIAL_VIEW_EFFECTS_EXT = 0x7fff1078;
+        public const int REMIXAPI_STRUCT_TYPE_MATERIAL_VIEW_EFFECTS_EXT = 0x7fff107A;
 
         /// <summary>
         /// pNext on opaque MaterialInfo drawn as multiplicative paint (a decal instance blending
