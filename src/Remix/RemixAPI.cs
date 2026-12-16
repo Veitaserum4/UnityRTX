@@ -758,6 +758,21 @@ namespace UnityRemix
             public uint flags; // REMIXAPI_VOLUME_SHAFT_SHADOWED_EXT, _HOLLOW_EXT
         }
 
+        /// <summary>
+        /// Optional pNext on remixapi_VolumeShaftEXT: the planes its ends are cut by, between caps
+        /// that reach past them. An OpenRemix that does not know it draws the shaft from cap to cap.
+        /// </summary>
+        public const int REMIXAPI_STRUCT_TYPE_VOLUME_SHAFT_ENDS_EXT = 0x7fff1080;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct remixapi_VolumeShaftEndsEXT
+        {
+            public int sType;
+            public IntPtr pNext;
+            public remixapi_Float3D nearPoint, nearNormal;
+            public remixapi_Float3D farPoint, farNormal;
+        }
+
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         public delegate remixapi_ErrorCode PFN_remixapi_DrawVolumeShaftsEXT(IntPtr shafts, uint count);
 

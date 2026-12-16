@@ -871,7 +871,7 @@ namespace UnityRemix
             public List<MeshInstanceData> instances = new List<MeshInstanceData>();
             public List<SkinnedMeshData> skinned = new List<SkinnedMeshData>();
             // Light shafts drawn as glowing air (Conversion/LightShafts), Remix space.
-            public List<RemixAPI.remixapi_VolumeShaftEXT> shafts = new List<RemixAPI.remixapi_VolumeShaftEXT>();
+            internal List<LightShafts.Drawn> shafts = new List<LightShafts.Drawn>();
             public int frameCount;
         }
         

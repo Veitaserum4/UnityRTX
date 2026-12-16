@@ -10,7 +10,8 @@ namespace UnityRemix
     /// <summary>
     /// Fake light shafts (an additive cone or box a game draws for god rays, GameProfile.IsLightShaft)
     /// drawn as glowing air (remixapi_DrawVolumeShaftsEXT) instead of as their sheets: brighter seen
-    /// through more of them, cut softly by the walls they meet. The mesh is fitted once to a tapered
+    /// through more of them, cut softly by the walls they meet. The mesh is fitted once: as the prism
+    /// or tube it is, its ends cut as they are (LightShaftPrism), else to a tapered
     /// box, or to a cone or cylinder when its ends are round, along its fade (else its longest side),
     /// from its brighter (else narrower) end; its vertex colours' fade along that side is the shaft's.
     /// A tube bright at its wall and dark further in (a hot pipe's glow) is fitted to a hollow one.
@@ -32,6 +33,15 @@ namespace UnityRemix
             public bool round; // both caps round (or one a point): a cone or cylinder
             public float hollow; // over 0: glows at its wall, fading inward over this part of its radius
             public string source;
+            public LightShaftPrism prism; // what it was fitted from, if one: the planes of its ends
+            public Fit reversed; // a prism whose ends are alike, from its far one
+        }
+
+        /// <summary>A shaft as drawn: what OpenRemix takes, and the planes its ends are cut by.</summary>
+        public struct Drawn
+        {
+            public RemixAPI.remixapi_VolumeShaftEXT shaft;
+            public RemixAPI.remixapi_VolumeShaftEndsEXT ends; // sType 0: none
         }
 
         private static readonly Dictionary<int, Fit> fits = new Dictionary<int, Fit>();
@@ -91,7 +101,7 @@ namespace UnityRemix
                     log?.LogInfo($"[LightShafts] '{renderer.name}' ({renderer.sharedMaterial.name}) drawn as a volume: " +
                                  $"{fit.source}{(world ? " (world space)" : "")}, length {fit.axis.magnitude:F2}, near {fit.nearU:F2}x{fit.nearV:F2}, " +
                                  $"far {fit.farU:F2}x{fit.farV:F2}, brightness {fit.nearBright:F2} to {fit.farBright:F2}" +
-                                 (fit.round ? ", round" : "") +
+                                 (fit.round ? ", round" : "") + (fit.prism != null ? ", its ends cut as the mesh's" : "") +
                                  (fit.hollow > 0 ? $", hollow over {fit.hollow:F2} of its radius: the game's strength" :
                                   IsBeam(fit) ? ", a beam: the game's strength" : ""));
                 }
@@ -126,7 +136,11 @@ namespace UnityRemix
                 var fit = GetFit(r, out bool world);
                 if (fit == null || !RemixMaterialManager.TryGetAdditiveGlow(r.sharedMaterial, out Color glow))
                     continue;
-                state.shafts.Add(ToRemix(fit, world ? Matrix4x4.identity : r.transform.localToWorldMatrix, glow, r.sharedMaterial));
+                var place = world ? Matrix4x4.identity : r.transform.localToWorldMatrix;
+                // Light comes in from above: of two ends alike, the upper one is where it starts.
+                if (fit.reversed != null && place.MultiplyVector(fit.axis).y > 0)
+                    fit = fit.reversed;
+                state.shafts.Add(new Drawn { shaft = ToRemix(fit, place, glow, r.sharedMaterial), ends = EndsToRemix(fit.prism, place) });
             }
             if (VerboseLog.On && state.frameCount - lastReport >= 600)
             {
@@ -134,7 +148,7 @@ namespace UnityRemix
                 string first = "";
                 if (state.shafts.Count > 0)
                 {
-                    var s = state.shafts[0];
+                    var s = state.shafts[0].shaft;
                     first = $"; first: origin ({s.origin.x:F1},{s.origin.y:F1},{s.origin.z:F1}) axis ({s.axis.x:F1},{s.axis.y:F1},{s.axis.z:F1}) " +
                             $"half u ({s.halfU.x:F2},{s.halfU.y:F2},{s.halfU.z:F2}) v ({s.halfV.x:F2},{s.halfV.y:F2},{s.halfV.z:F2}) " +
                             $"far scale {s.farScaleU:F2}/{s.farScaleV:F2} radiance ({s.radiance.x:F4},{s.radiance.y:F4},{s.radiance.z:F4}) fade {s.farFade:F2}";
@@ -187,6 +201,35 @@ namespace UnityRemix
                 flags = fit.hollow > 0 ? RemixAPI.REMIXAPI_VOLUME_SHAFT_HOLLOW_EXT
                       : Shadows.Value ? RemixAPI.REMIXAPI_VOLUME_SHAFT_SHADOWED_EXT : 0u
             };
+        }
+
+        private static RemixAPI.remixapi_VolumeShaftEndsEXT EndsToRemix(LightShaftPrism prism, Matrix4x4 m)
+        {
+            if (prism == null)
+                return default;
+            // From two directions within the plane, taken to the world: right for any scale.
+            RemixAPI.remixapi_Float3D Normal(Vector3 normal)
+            {
+                var x = Vector3.Cross(normal, Mathf.Abs(normal.y) < 0.9f ? Vector3.up : Vector3.right);
+                return ToRemix(Vector3.Cross(m.MultiplyVector(x), m.MultiplyVector(Vector3.Cross(normal, x))).normalized);
+            }
+            return new RemixAPI.remixapi_VolumeShaftEndsEXT
+            {
+                sType = RemixAPI.REMIXAPI_STRUCT_TYPE_VOLUME_SHAFT_ENDS_EXT,
+                nearPoint = ToRemix(m.MultiplyPoint3x4(prism.nearPoint)), nearNormal = Normal(prism.nearNormal),
+                farPoint = ToRemix(m.MultiplyPoint3x4(prism.farPoint)), farNormal = Normal(prism.farNormal)
+            };
+        }
+
+        private static Fit ToFit(LightShaftPrism prism)
+        {
+            var fit = new Fit { origin = prism.near, axis = prism.far - prism.near, u = prism.u, v = prism.v, round = prism.round,
+                                nearBright = prism.nearBright, farBright = prism.farBright, prism = prism };
+            fit.nearU = Mathf.Max(prism.nearHalf.x, 1e-4f);
+            fit.nearV = Mathf.Max(prism.nearHalf.y, 1e-4f);
+            fit.farU = Mathf.Max(prism.farHalf.x, 1e-4f);
+            fit.farV = Mathf.Max(prism.farHalf.y, 1e-4f);
+            return fit;
         }
 
         // Longer than 8 times its near cap's width (u + v half extents): a lighthouse's beam is about
@@ -256,6 +299,7 @@ namespace UnityRemix
             }
             if (vertices != null)
             {
+                int[] triangles = null;
                 if (subMesh >= 0 || subMesh == -2)
                 {
                     // Only the slice's vertices (the batch is the whole level's).
@@ -263,20 +307,33 @@ namespace UnityRemix
                         ? (IEnumerable<int>)System.Linq.Enumerable.SelectMany(gpuIndices ?? new int[0][], x => x)
                         : gpuIndices != null ? (subMesh < gpuIndices.Length ? gpuIndices[subMesh] : new int[0])
                         : mesh.GetIndices(subMesh);
-                    var used = new HashSet<int>(indices);
-                    var sliceVertices = new List<Vector3>(used.Count);
-                    var sliceColors = colors != null ? new List<Color32>(used.Count) : null;
-                    foreach (int i in used)
+                    var used = new Dictionary<int, int>(); // a vertex's place in the slice
+                    var sliceVertices = new List<Vector3>();
+                    var sliceColors = colors != null ? new List<Color32>() : null;
+                    var sliceTriangles = new List<int>();
+                    foreach (int i in indices)
                     {
                         if (i < 0 || i >= vertices.Length)
                             continue;
-                        sliceVertices.Add(vertices[i]);
-                        sliceColors?.Add(colors[i]);
+                        if (!used.TryGetValue(i, out int at))
+                        {
+                            used[i] = at = sliceVertices.Count;
+                            sliceVertices.Add(vertices[i]);
+                            sliceColors?.Add(colors[i]);
+                        }
+                        sliceTriangles.Add(at);
                     }
+                    triangles = sliceTriangles.ToArray();
                     vertices = sliceVertices.ToArray();
                     colors = sliceColors?.ToArray();
                 }
-                fit = FitShaft(vertices, colors);
+                else
+                    triangles = mesh.triangles;
+                float[] brightness = colors != null ? Array.ConvertAll(colors, VertexBrightness) : null;
+                var prism = LightShaftPrism.Find(vertices, brightness, triangles);
+                fit = prism != null ? ToFit(prism) : FitShaft(vertices, colors);
+                if (prism != null && prism.alike)
+                    fit.reversed = ToFit(prism.Reversed());
                 if (fit != null)
                     fit.source = $"mesh '{mesh.name}'{(subMesh >= 0 ? $" submesh {subMesh}" : "")}{(gpuIndices != null ? " (read from the GPU)" : "")}, {vertices.Length} vertices";
             }
@@ -646,8 +703,9 @@ namespace UnityRemix
 
         // Render thread: the frame's shafts to OpenRemix (none clears last frame's).
         private static RemixAPI.remixapi_VolumeShaftEXT[] buffer = new RemixAPI.remixapi_VolumeShaftEXT[64];
+        private static RemixAPI.remixapi_VolumeShaftEndsEXT[] endsBuffer = new RemixAPI.remixapi_VolumeShaftEndsEXT[64];
 
-        public static void Submit(List<RemixAPI.remixapi_VolumeShaftEXT> frameShafts)
+        public static void Submit(List<Drawn> frameShafts)
         {
             var draw = RemixAPI.DrawVolumeShaftsEXTFunc;
             if (draw == null || frameShafts == null)
@@ -656,11 +714,28 @@ namespace UnityRemix
             if (count == 0)
                 return; // none drawn this frame: OpenRemix clears them at Present
             if (buffer.Length < count)
+            {
                 buffer = new RemixAPI.remixapi_VolumeShaftEXT[Mathf.NextPowerOfTwo(count)];
-            frameShafts.CopyTo(buffer);
+                endsBuffer = new RemixAPI.remixapi_VolumeShaftEndsEXT[buffer.Length];
+            }
+            var ends = GCHandle.Alloc(endsBuffer, GCHandleType.Pinned);
             var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
-            try { lastResult = $"{count}: {draw(handle.AddrOfPinnedObject(), (uint)count)}"; }
-            finally { handle.Free(); }
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    buffer[i] = frameShafts[i].shaft;
+                    endsBuffer[i] = frameShafts[i].ends;
+                    if (endsBuffer[i].sType != 0)
+                        buffer[i].pNext = Marshal.UnsafeAddrOfPinnedArrayElement(endsBuffer, i);
+                }
+                lastResult = $"{count}: {draw(handle.AddrOfPinnedObject(), (uint)count)}";
+            }
+            finally
+            {
+                handle.Free();
+                ends.Free();
+            }
         }
     }
 }
