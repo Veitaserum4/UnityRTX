@@ -132,6 +132,13 @@ namespace UnityRemix.Games
             return found && !string.IsNullOrEmpty(w);
         }
 
+        public static bool? ShowsNumosSky()
+        {
+            bool? shows = null;
+            Run(nameof(ShowsNumosSky), p => shows = shows ?? p.ShowsNumosSky());
+            return shows;
+        }
+
         public static float RainIntensity()
         {
             float rain = 0f;

@@ -139,6 +139,11 @@ namespace UnityRemix.Games
             return false;
         }
 
+        // Whether OpenRemix's NUMOS sky stands in for the game's where the player is
+        // (rtx.native.sky.enabled, set when this changes and never saved). Main thread, each
+        // frame: keep it cheap. Null: left as the profile and the user have it.
+        public virtual bool? ShowsNumosSky() => null;
+
         // A skinned renderer whose shader hides part of it by a vertex colour channel (0 r, 1 g,
         // 2 b, 3 a; PEAK's first-person body, dithered away where red is high): its triangles whose
         // vertices' channel averages above one half are left out. -1: none. Asked once per

@@ -76,7 +76,18 @@ namespace UnityRemix.Games.Ultrakill
             oilStains.Reset();
             lightning.Reset();
             limboWallsFrame = -100000; // rescan the Limbo walls
+            inMuseum = CurrentLevel() == "CreditsMuseum2";
         }
+
+        // NUMOS's sky over the developer museum, whose gardens are open to it.
+        public static BepInEx.Configuration.ConfigEntry<bool> MuseumSky;
+        private bool inMuseum;
+
+        public override bool? ShowsNumosSky() => MuseumSky != null && MuseumSky.Value ? inMuseum : (bool?)null;
+
+        // The level's name: its Unity scene is named by a hash. The game sets it before the scene loads.
+        private static string CurrentLevel() =>
+            AccessTools.Property(AccessTools.TypeByName("SceneHelper"), "CurrentScene")?.GetValue(null, null) as string;
 
         // Unity's built-in Default-Material appears only on helper shapes the game doesn't show:
         // crusher base boxes, skull altar placeholders, invisible walls.
@@ -258,6 +269,16 @@ namespace UnityRemix.Games.Ultrakill
                                               "Applies to explosions from then on.");
                     RemixImGui.Unindent();
                 }
+            }
+
+            if (MuseumSky != null)
+            {
+                bool sky = MuseumSky.Value;
+                if (RemixImGui.Checkbox("NUMOS sky in the museum", ref sky))
+                    MuseumSky.Value = sky;
+                if (RemixImGui.IsItemHovered())
+                    RemixImGui.SetTooltip("OpenRemix's sky (its Sky tab) goes on when the developer museum loads and off in every other level. " +
+                                          "Off: the sky is left as OpenRemix's settings have it.");
             }
 
             RemixImGui.Spacing();

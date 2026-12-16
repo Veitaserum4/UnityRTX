@@ -222,6 +222,9 @@ namespace UnityRemix
                     "depth, blue: the view depth is the solid one).",
                     new BepInEx.Configuration.AcceptableValueRange<int>(0, 3)));
 
+            Games.Ultrakill.UltrakillProfile.MuseumSky = Config.Bind("Ultrakill", "MuseumSky", true,
+                "OpenRemix's NUMOS sky (its Sky tab) over the developer museum, switched on when the museum loads and off in " +
+                "every other level. Off: the sky is left as OpenRemix's settings have it.");
             Games.Ultrakill.UltrakillBloodStains.Overlay = Config.Bind("Ultrakill", "BloodStainOverlay", false,
                 "ULTRAKILL's blood stains multiplied onto the surfaces as the game composites them (its look, cheaper, " +
                 "in no reflection) instead of path-traced as wet paint (in reflections, glossy).");
@@ -697,7 +700,7 @@ namespace UnityRemix
                 configEnableTerrain
             );
             renderThread.SetTerrainManager(terrainManager);
-            skyControl = new RemixSkyControl(LogSource, remixApiLock);
+            skyControl = new RemixSkyControl(LogSource, remixApiLock, remixInterface.SetConfigVariable);
             
             fogManager = new RemixFogManager(LogSource, Config);
             waterManager = new RemixWaterManager(LogSource, Config);

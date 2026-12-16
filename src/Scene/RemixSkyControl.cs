@@ -70,8 +70,13 @@ namespace UnityRemix
         private string sentPreset;
         private float sentPrecipitation;
 
-        public RemixSkyControl(ManualLogSource logger, object apiLock)
+        private readonly RemixAPI.PFN_remixapi_SetConfigVariable setConfig;
+        private bool? shownSent;
+
+        public RemixSkyControl(ManualLogSource logger, object apiLock, IntPtr setConfigVariable)
         {
+            if (setConfigVariable != IntPtr.Zero)
+                setConfig = Marshal.GetDelegateForFunctionPointer<RemixAPI.PFN_remixapi_SetConfigVariable>(setConfigVariable);
             this.logger = logger;
             this.apiLock = apiLock;
         }
@@ -101,9 +106,28 @@ namespace UnityRemix
             return true;
         }
 
+        // The sky on or off as the game's profile wants it, sent only when that changes: what the
+        // user sets in OpenRemix's panel in between stays.
+        private void UpdateShown()
+        {
+            bool? shown = Games.GameProfiles.ShowsNumosSky();
+            if (shown == shownSent || setConfig == null)
+                return;
+            if (shown.HasValue)
+            {
+                RemixAPI.remixapi_ErrorCode result;
+                lock (apiLock) result = setConfig("rtx.native.sky.enabled", shown.Value ? "1" : "0");
+                if (result == RemixAPI.remixapi_ErrorCode.REMIXAPI_ERROR_CODE_NOT_INITIALIZED)
+                    return; // not started yet: again next frame
+                logger.LogInfo($"[Sky] NUMOS sky {(shown.Value ? "on" : "off")}: {result}");
+            }
+            shownSent = shown;
+        }
+
         // Main thread, each frame.
         public void Update()
         {
+            UpdateShown();
             bool hasTime = Games.GameProfiles.GetSkyTime(out float hours, out float dayLength);
             bool hasWeather = Games.GameProfiles.GetSkyWeather(out string preset, out float precipitation);
             bool hasLights = Games.GameProfiles.GetSkyLights(out Vector3 toSun, out Vector3 toMoon);
