@@ -162,7 +162,15 @@ namespace UnityRemix
             // An additive glow on a mesh (an explosion's sphere, a light shaft): drawn as additive
             // particles are (UploadParticleTexture: its brightness as coverage), emitting.
             Color glow = Color.black;
-            bool additiveGlow = !isParticleOrTrailRenderer && TryGetAdditiveGlow(material, out glow);
+            // (Without a renderer mpbColor is a UI graphic's vertex colour, not a block's _Color.)
+            Color? blockColor = renderer != null ? mpbColor : null;
+            bool additiveGlow = !isParticleOrTrailRenderer && TryGetAdditiveGlow(material, out glow, blockColor);
+            float glowStrength = Mathf.Max(glow.r, Mathf.Max(glow.g, glow.b));
+            // A gamma-space game adds display values: a glow its property block fades to a tenth
+            // shows a tenth on screen, far less in light (exact over black). Faded in light, a
+            // barrel's heat looked nearly full from its first step to its last.
+            if (blockColor.HasValue && glowStrength > 0f && glowStrength < 1f && QualitySettings.activeColorSpace == ColorSpace.Gamma)
+                glow *= Mathf.Pow(glowStrength, 1.2f);
             float glowMax = Mathf.Max(glow.r, Mathf.Max(glow.g, glow.b));
             // (One that adds nothing covers nothing: the texture's smallest alpha scale.)
             float glowCoverage = !additiveGlow ? 0f : glowMax <= 0.001f ? 1f / 255f : Mathf.Clamp(glowMax, 0.02f, 1f);
@@ -194,7 +202,7 @@ namespace UnityRemix
                 suppressLightGeneration = autoSuppressLight,
                 glowColor = additiveGlow ? glow * (1f / glowCoverage) : Color.black,
                 glowCoverage = glowCoverage,
-                glowStrength = additiveGlow ? Mathf.Max(glow.r, Mathf.Max(glow.g, glow.b)) : 0f,
+                glowStrength = additiveGlow ? glowStrength : 0f,
                 rayPortalIndex = rayPortalIndices.TryGetValue(materialId, out int portalIndex) ? portalIndex
                                : Games.GameProfiles.OpensViewPortal(material) ? RayPortals.EntranceIndex : -1,
                 rayPortalStandalone = rayPortalIndices.ContainsKey(materialId),

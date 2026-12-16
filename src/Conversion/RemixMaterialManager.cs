@@ -422,12 +422,13 @@ namespace UnityRemix
         // instances blend (remixapi_InstanceInfoBlendEXT) as particles' do, rather than standing
         // as an opaque surface or a tinted sheet.
         // An additive glow's strength now over when captured (its _Color faded): 1 for others.
-        public float GlowFade(int materialId, Material material)
+        // instanceColor: the _Color the renderer's property block sets, if any.
+        public float GlowFade(int materialId, Material material, Color? instanceColor = null)
         {
             if (material == null || !materialTextureData.TryGetValue(materialId, out var data) || data.glowStrength <= 0f)
                 return 1f;
             // (Never 0: SkinnedMeshData.glowFade 0 means unset.)
-            if (!TryGetAdditiveGlow(material, out Color glow))
+            if (!TryGetAdditiveGlow(material, out Color glow, instanceColor))
                 return 1e-4f;
             return Mathf.Clamp(Mathf.Max(glow.r, Mathf.Max(glow.g, glow.b)) / data.glowStrength, 1e-4f, 1f);
         }
@@ -458,7 +459,9 @@ namespace UnityRemix
         // (ULTRAKILL/Master, Standard, Particles/Standard) set to it. glow: what Unity adds for a
         // white, opaque texel. (The psx transparent shaders keep stale _DstBlend values: they
         // alpha blend.)
-        internal static bool TryGetAdditiveGlow(Material material, out Color glow)
+        // instanceColor: a renderer's property block's _Color, which Unity draws in place of the
+        // material's (a gun barrel's heat, faded in from alpha 0 through the block).
+        internal static bool TryGetAdditiveGlow(Material material, out Color glow, Color? instanceColor = null)
         {
             glow = Color.black;
             if (material == null || material.shader == null)
@@ -484,7 +487,7 @@ namespace UnityRemix
             }
             else
             {
-                Color c = material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white;
+                Color c = material.HasProperty("_Color") ? instanceColor ?? material.GetColor("_Color") : Color.white;
                 float opacity = material.HasProperty("_Opacity") ? material.GetFloat("_Opacity") : 1f;
                 glow = new Color(c.r * c.a * opacity, c.g * c.a * opacity, c.b * c.a * opacity, 1f);
                 if (material.IsKeywordEnabled("_EMISSION") && material.HasProperty("_EmissionColor"))

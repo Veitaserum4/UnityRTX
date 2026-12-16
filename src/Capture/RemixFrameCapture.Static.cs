@@ -89,8 +89,10 @@ namespace UnityRemix
             // Passed on only where they differ from the material's own (a block's): a runtime copy's
             // colours are the material's, captured from it for this step. Passed as overrides,
             // they also read as an emissive display override (a sea of _UseAlbedoAsEmissive
-            // glowed white).
-            if (colour.HasValue && mat.HasProperty(PropBlockColor) && Quantize(mat.GetColor(PropBlockColor)) == colour.Value)
+            // glowed white). A shared additive glow keeps its block's even where they match: a
+            // fade passing the material's own strength is a step like the others.
+            bool blockGlow = colour.HasValue && !IsRuntimeMaterial(mat) && RemixMaterialManager.TryGetAdditiveGlow(mat, out _);
+            if (colour.HasValue && !blockGlow && mat.HasProperty(PropBlockColor) && Quantize(mat.GetColor(PropBlockColor)) == colour.Value)
                 colour = null;
             if (emission.HasValue && mat.HasProperty(PropBlockEmission) && Quantize(mat.GetColor(PropBlockEmission)) == emission.Value)
                 emission = null;
@@ -222,7 +224,7 @@ namespace UnityRemix
                     bakeFrame = frameCount,
                     // A particle shader's mesh blends as particles do (alpha over), not a surface.
                     categoryFlags = particleShader ? (uint)RemixAPI.remixapi_InstanceCategoryBit.REMIXAPI_INSTANCE_CATEGORY_BIT_PARTICLE : 0u,
-                    glowFade = materialManager.GlowFade(matId, mat)
+                    glowFade = materialManager.GlowFade(matId, mat, colour)
                 });
             }
         }
@@ -1096,6 +1098,13 @@ namespace UnityRemix
             // A static batch's vertices are already in world space.
             Matrix4x4 localToWorld = SkyPlaced(renderer.gameObject.layer,
                 renderer.isPartOfStaticBatch ? Matrix4x4.identity : renderer.transform.localToWorldMatrix);
+            // Flagged as the static path flags it: a weapon's part stays a view model once its
+            // colour or texture animates.
+            uint rendererFlags = 0;
+            if (IsPlayerBodyRenderer(renderer))
+                rendererFlags = (uint)RemixAPI.remixapi_InstanceCategoryBit.REMIXAPI_INSTANCE_CATEGORY_BIT_THIRD_PERSON_PLAYER_BODY;
+            else if (IsViewModel(renderer.transform, renderer.gameObject.layer, SceneMeshScanner.ViewModelRoot, "mesh"))
+                rendererFlags = (uint)RemixAPI.remixapi_InstanceCategoryBit.REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL;
 
             for (int s = 0; s < cachedMesh.submeshTriangles.Count; s++)
             {
@@ -1107,7 +1116,7 @@ namespace UnityRemix
                 if (mat != null)
                     matId = CaptureLiveMaterial(mat, renderer, blockColour, blockEmission);
 
-                uint catFlags = 0;
+                uint catFlags = rendererFlags;
                 if (mat != null)
                 {
                     string mName = mat.name;
@@ -1139,7 +1148,7 @@ namespace UnityRemix
                     uvST = uvST,
                     // The geometry is the mesh's own: uploaded once, scrolled by the draw (uvST).
                     bakeFrame = 1,
-                    glowFade = materialManager.GlowFade(matId, mat),
+                    glowFade = materialManager.GlowFade(matId, mat, blockColour),
                     cameraOnly = mat != null && (RemixMaterialManager.IsPanoramicSky(mat) || Games.GameProfiles.IsSkyDome(mat))
                 });
             }
