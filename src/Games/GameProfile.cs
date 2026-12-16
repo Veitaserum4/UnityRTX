@@ -287,10 +287,12 @@ namespace UnityRemix.Games
         // Unity's Standard and Particles/Standard do), so additive ones glow.
         public virtual bool ReadsBlendProperties(string shaderName) => false;
 
-        // The camera is inside a fluid the game shows with an overlay of its own (main thread,
-        // a few times a second): its tint, alpha 0 when it has none. False: not shown.
-        public virtual bool GetUnderwaterTint(out Color tint)
+        // Whether the camera is inside a fluid, for a game that tracks it itself (main thread,
+        // each frame), and the fluid's tint (alpha 0: none). False: the game does not say, and
+        // RemixWaterManager judges by the water surfaces' bounds and colliders.
+        public virtual bool GetCameraSubmerged(out bool submerged, out Color tint)
         {
+            submerged = false;
             tint = default;
             return false;
         }

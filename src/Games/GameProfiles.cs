@@ -324,13 +324,14 @@ namespace UnityRemix.Games
             return reads;
         }
 
-        public static bool GetUnderwaterTint(out Color tint)
+        public static bool GetCameraSubmerged(out bool submerged, out Color tint)
         {
-            bool shown = false;
+            bool known = false, inside = false;
             Color found = default;
-            Run(nameof(GetUnderwaterTint), p => shown = p.GetUnderwaterTint(out found));
+            Run(nameof(GetCameraSubmerged), p => known = p.GetCameraSubmerged(out inside, out found));
+            submerged = inside;
             tint = found;
-            return shown;
+            return known;
         }
 
         public static Material PassThroughScreenEffect()

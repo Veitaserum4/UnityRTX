@@ -423,24 +423,44 @@ namespace UnityRemix.Games.Ultrakill
         public override bool ReadsBlendProperties(string shaderName) =>
             shaderName == "ULTRAKILL/Master" || shaderName.StartsWith("ULTRAKILL/Particles/Standard", StringComparison.Ordinal);
 
-        // The HUD's UnderwaterOverlay image (water, or red in blood), found again every few
-        // seconds rather than searched for on each check.
-        private UnityEngine.UI.Graphic underwaterOverlay;
+        // The game's UnderwaterController: a trigger sphere at the camera, its inWater set while
+        // it touches a Water volume's own collider. The blood falls of 0-2 are such volumes, far
+        // smaller than their bounds. The tint is the global the game's post-process reads.
+        private static readonly int UnderwaterOverlayColor = Shader.PropertyToID("_UnderwaterOverlay");
+        private bool underwaterResolved;
+        private Type underwaterType;
+        private AccessTools.FieldRef<object, bool> underwaterInWater;
+        private Behaviour underwaterController;
         private float underwaterSearchTime = -100f;
 
-        public override bool GetUnderwaterTint(out Color tint)
+        public override bool GetCameraSubmerged(out bool submerged, out Color tint)
         {
+            submerged = false;
             tint = default;
-            if (underwaterOverlay == null && Time.unscaledTime - underwaterSearchTime > 3f)
+            if (!underwaterResolved)
+            {
+                underwaterResolved = true;
+                underwaterType = AccessTools.TypeByName("UnderwaterController");
+                if (underwaterType != null && AccessTools.Field(underwaterType, "inWater") != null)
+                    underwaterInWater = AccessTools.FieldRefAccess<bool>(underwaterType, "inWater");
+                else
+                    Logger.LogWarning("[Ultrakill] UnderwaterController.inWater not found: submergence judged by water bounds");
+            }
+            if (underwaterInWater == null)
+                return false;
+            // (Another player object's after a level load or a switch to the platformer.)
+            if ((underwaterController == null || !underwaterController.isActiveAndEnabled) &&
+                Time.unscaledTime - underwaterSearchTime > 1f)
             {
                 underwaterSearchTime = Time.unscaledTime;
-                var obj = GameObject.Find("UnderwaterOverlay");
-                underwaterOverlay = obj != null ? obj.GetComponent<UnityEngine.UI.Graphic>() : null;
+                underwaterController = UnityEngine.Object.FindObjectOfType(underwaterType) as Behaviour;
             }
-            var image = underwaterOverlay;
-            if (image == null || !image.isActiveAndEnabled || image.color.a <= 0.05f)
-                return false;
-            tint = image.color;
+            // Without a player (a menu) the camera is in no water.
+            if (underwaterController == null || !underwaterController.isActiveAndEnabled)
+                return true;
+            submerged = underwaterInWater(underwaterController);
+            if (submerged)
+                tint = Shader.GetGlobalColor(UnderwaterOverlayColor);
             return true;
         }
 

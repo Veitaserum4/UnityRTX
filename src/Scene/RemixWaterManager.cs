@@ -66,10 +66,6 @@ namespace UnityRemix
         private readonly Dictionary<int, WaterSurfaceInfo> waterSurfaces = new Dictionary<int, WaterSurfaceInfo>();
         private readonly object surfacesLock = new object();
 
-        // Cached underwater overlay search (e.g. ULTRAKILL 'UnderwaterOverlay')
-        private float lastOverlayCheckTime = 0f;
-        private bool overlayUnderwaterDetected = false;
-
         private static readonly System.Reflection.MethodInfo physicsCheckSphereMethod = FindPhysicsCheckSphere();
         private static System.Reflection.MethodInfo FindPhysicsCheckSphere()
         {
@@ -193,7 +189,24 @@ namespace UnityRemix
 
             float now = Environment.TickCount * 0.001f;
 
-            // 1. Check against registered water surface bounding boxes
+            // 1. The game's own answer, where it tracks one (GameProfile.GetCameraSubmerged): it
+            // replaces the guesses below. A fall's or a river's bounds hold far more than its fluid.
+            bool gameKnows = Games.GameProfiles.GetCameraSubmerged(out bool gameSubmerged, out Color tint);
+            if (gameKnows && gameSubmerged)
+            {
+                underwater = true;
+                if (tint.a > 0f && (tint.r > 0f || tint.g > 0f || tint.b > 0f))
+                {
+                    // A red tint: blood rather than water, darker and denser.
+                    bool blood = tint.r > 0.35f && tint.r > (tint.g + tint.b) * 0.7f;
+                    float scale = blood ? 0.65f : 1f;
+                    detectedColor = new Color(Mathf.Max(tint.r * scale, 0.01f), Mathf.Max(tint.g * scale, 0.01f), Mathf.Max(tint.b * scale, 0.01f), 1.0f);
+                    if (blood)
+                        detectedDistance = ConfigBloodClarity.Value;
+                }
+            }
+
+            // 2. Check against registered water surface bounding boxes
             lock (surfacesLock)
             {
                 // Prune stale surfaces not seen for > 10 seconds
@@ -211,7 +224,7 @@ namespace UnityRemix
 
                         var surf = kvp.Value;
                         // Camera is within the X/Z bounds of the water surface and below the top plane
-                        if (cameraPosition.x >= surf.worldBounds.min.x && cameraPosition.x <= surf.worldBounds.max.x &&
+                        if (!gameKnows && cameraPosition.x >= surf.worldBounds.min.x && cameraPosition.x <= surf.worldBounds.max.x &&
                             cameraPosition.z >= surf.worldBounds.min.z && cameraPosition.z <= surf.worldBounds.max.z &&
                             cameraPosition.y <= (surf.surfaceY + 0.1f) && cameraPosition.y >= (surf.worldBounds.min.y - 2.0f))
                         {
@@ -230,8 +243,8 @@ namespace UnityRemix
                 }
             }
 
-            // 2. Physics layer check (Layer 4 = Water) via reflection on main thread
-            if (!underwater && physicsCheckSphereMethod != null)
+            // 3. Physics layer check (Layer 4 = Water) via reflection on main thread
+            if (!gameKnows && !underwater && physicsCheckSphereMethod != null)
             {
                 try
                 {
@@ -243,25 +256,6 @@ namespace UnityRemix
                     }
                 }
                 catch { }
-            }
-
-            // 3. The game's own underwater overlay (GameProfile.GetUnderwaterTint), on the main thread
-            if (!underwater && (now - lastOverlayCheckTime > 0.2f))
-            {
-                lastOverlayCheckTime = now;
-                overlayUnderwaterDetected = Games.GameProfiles.GetUnderwaterTint(out var tint);
-                if (overlayUnderwaterDetected && tint.a > 0f && (tint.r > 0f || tint.g > 0f || tint.b > 0f))
-                {
-                    detectedColor = new Color(tint.r, tint.g, tint.b, 1.0f);
-                    // A red overlay: blood rather than water.
-                    if (tint.r > 0.35f && tint.r > (tint.g + tint.b) * 0.7f)
-                        detectedDistance = ConfigBloodClarity.Value;
-                }
-            }
-
-            if (overlayUnderwaterDetected)
-            {
-                underwater = true;
             }
 
             if (underwater != isCameraUnderwater)
