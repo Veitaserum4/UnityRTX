@@ -97,6 +97,12 @@ namespace UnityRemix.Games.Ultrakill
         // fakeCamStart, within its camera's far plane and nearer it than the player's start.
         public override bool OpensViewPortal(Material material) => material.IsKeywordEnabled("LIMBO_WALLS");
 
+        // The replayed shader multiplies _LimboSky (the frame) by the wall's texture. On the
+        // path-traced view too, the texture showed twice: the copies slid over each other as the
+        // camera moved (the traced one is reconstructed over frames).
+        public override bool ReplaysViewPortalTexture(Material material) =>
+            ShaderPassThrough.Installed && OpensViewPortal(material);
+
         // The Limbo walls (LIMBO_WALLS): their shader passes through (its sky texture, _LimboSky,
         // becomes the path-traced frame), scanned on scene load and every 600 frames (a scan
         // walks every MeshRenderer in the scene), with the soul orbs and heat-haze meshes.

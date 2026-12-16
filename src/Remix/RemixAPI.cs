@@ -609,6 +609,21 @@ namespace UnityRemix
         public const int REMIXAPI_STRUCT_TYPE_MATERIAL_VIEW_EFFECTS_EXT = 0x7fff107A;
 
         /// <summary>
+        /// pNext on opaque MaterialInfo opening a ray portal (OpenRemix remix_native_ext.h): untinted, the
+        /// camera sees the portal's view without the surface's albedo on it; other rays meet the surface
+        /// as before. A runtime without it multiplies the view by the albedo.
+        /// </summary>
+        public const int REMIXAPI_STRUCT_TYPE_MATERIAL_PORTAL_VIEW_EXT = 0x7fff1080;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct remixapi_MaterialInfoPortalViewEXT
+        {
+            public int sType;     // REMIXAPI_STRUCT_TYPE_MATERIAL_PORTAL_VIEW_EXT
+            public IntPtr pNext;
+            public uint untinted; // remixapi_Bool
+        }
+
+        /// <summary>
         /// pNext on opaque MaterialInfo drawn as multiplicative paint (a decal instance blending
         /// DST_COLOR * ZERO): where it covers, the receiver takes the paint's roughness and
         /// metalness (a wet film), its colour tinted by the paint.

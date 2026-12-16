@@ -383,6 +383,13 @@ namespace UnityRemix.Games
             return opens;
         }
 
+        public static bool ReplaysViewPortalTexture(Material material)
+        {
+            bool replays = false;
+            Run(nameof(ReplaysViewPortalTexture), p => replays = p.ReplaysViewPortalTexture(material));
+            return replays;
+        }
+
         public static float ViewChromaticAberration(Material material)
         {
             float aberration = 0f;

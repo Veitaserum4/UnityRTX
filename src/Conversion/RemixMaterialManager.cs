@@ -256,6 +256,7 @@ namespace UnityRemix
             public bool blendedInstance; // drawn with remixapi_InstanceInfoBlendEXT (a particle-like effect on a mesh)
             public bool additive;        // Unity adds it (additive particles, glows): its coverage times its colour
             public bool lightsScene; // its emission lights the scene, glow or not (GameProfile.SceneLightScale)
+            public bool portalUntinted; // remixapi_MaterialInfoPortalViewEXT: the view without its surface's texture
             public float viewChromaticAberration; // remixapi_MaterialInfoViewEffectsEXT (a view portal's screen)
             public bool paintFinish; // remixapi_MaterialInfoPaintFinishEXT: multiplicative paint with its own roughness
             public bool hasFilm;           // remixapi_MaterialIridescenceEXT (film)

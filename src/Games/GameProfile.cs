@@ -305,6 +305,10 @@ namespace UnityRemix.Games
         // open: at their back, for rays other than the camera's).
         public virtual bool OpensViewPortal(Material material) => false;
 
+        // Whether such a surface's own shader, replayed over the frame (ShaderPassThrough), puts
+        // its texture on the view: the path-traced view then comes without it.
+        public virtual bool ReplaysViewPortalTexture(Material material) => false;
+
         // Renderers whose own shaders pass through to OpenRemix as host passes (ShaderPassThrough):
         // drawn by Unity from the game camera's view each frame and replayed over the path-traced frame.
         public virtual void GetPassThroughRenderers(Camera worldCamera, List<Renderer> renderers) { }

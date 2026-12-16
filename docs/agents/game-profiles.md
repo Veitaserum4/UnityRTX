@@ -54,7 +54,7 @@ and which thread calls it. In groups:
 | Extra geometry per frame | `CaptureFrame` | blood stains |
 | Per-scene state | `OnSceneLoaded` | reset caches and rescans |
 | Cameras | `FindViewModelCamera`, `IsPlayerBody` | the weapon "HUD Camera" |
-| Portals | `GetRayPortalView`, `OpensViewPortal`, `GetPortals` | Limbo's TV walls (a scaled view of another part of the level) |
+| Portals | `GetRayPortalView`, `OpensViewPortal`, `ReplaysViewPortalTexture`, `GetPortals` | Limbo's TV walls (a scaled view of another part of the level) |
 | The game's own shaders over the frame | `GetPassThroughRenderers`, `UsesShaderPassThrough`, `PassThroughFrameTexture`, `PassThroughShaderPass`, `PassThroughScreenEffect`, `PassThroughScreenResolution`, `ViewChromaticAberration` | Limbo walls, Greed's heat haze, the death screen and graphics-menu effects. See [shader-pass-through.md](shader-pass-through.md) |
 | Camera inside a fluid | `GetCameraSubmerged` | the game's own in-water state and its water/blood tint |
 | Fog the game changes per camera | `WorldFogDensity` | (ATLYSS: its sky camera's `CameraFogDensity` swaps `RenderSettings.fogDensity` while rendering) |

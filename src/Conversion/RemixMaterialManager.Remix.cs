@@ -104,6 +104,7 @@ namespace UnityRemix
                 GCHandle emissionExtHandle = default;
                 GCHandle remapExtHandle = default;
                 GCHandle portalExtHandle = default;
+                GCHandle portalViewHandle = default;
                 GCHandle viewEffectsHandle = default;
                 GCHandle paintFinishHandle = default;
                 GCHandle filmHandle = default;
@@ -379,6 +380,17 @@ namespace UnityRemix
                     }
                     if (matData.rayPortalIndex >= 0)
                     {
+                        if (matData.portalUntinted && !standalonePortal)
+                        {
+                            var portalView = new RemixAPI.remixapi_MaterialInfoPortalViewEXT
+                            {
+                                sType = RemixAPI.REMIXAPI_STRUCT_TYPE_MATERIAL_PORTAL_VIEW_EXT,
+                                pNext = opaqueExt.pNext,
+                                untinted = 1
+                            };
+                            portalViewHandle = GCHandle.Alloc(portalView, GCHandleType.Pinned);
+                            opaqueExt.pNext = portalViewHandle.AddrOfPinnedObject();
+                        }
                         var portalExt = new RemixAPI.remixapi_MaterialInfoPortalEXT
                         {
                             sType = (int)RemixAPI.remixapi_StructType.REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_PORTAL_EXT,
@@ -462,6 +474,7 @@ namespace UnityRemix
                     if (emissionExtHandle.IsAllocated) emissionExtHandle.Free();
                     if (remapExtHandle.IsAllocated) remapExtHandle.Free();
                     if (portalExtHandle.IsAllocated) portalExtHandle.Free();
+                    if (portalViewHandle.IsAllocated) portalViewHandle.Free();
                     if (viewEffectsHandle.IsAllocated) viewEffectsHandle.Free();
                     if (paintFinishHandle.IsAllocated) paintFinishHandle.Free();
                     if (filmHandle.IsAllocated) filmHandle.Free();

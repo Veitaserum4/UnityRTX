@@ -206,6 +206,7 @@ namespace UnityRemix
                 rayPortalIndex = rayPortalIndices.TryGetValue(materialId, out int portalIndex) ? portalIndex
                                : Games.GameProfiles.OpensViewPortal(material) ? RayPortals.EntranceIndex : -1,
                 rayPortalStandalone = rayPortalIndices.ContainsKey(materialId),
+                portalUntinted = Games.GameProfiles.ReplaysViewPortalTexture(material),
                 viewChromaticAberration = Games.GameProfiles.ViewChromaticAberration(material),
                 metallic = 0.0f,
                 roughness = 0.7f,
