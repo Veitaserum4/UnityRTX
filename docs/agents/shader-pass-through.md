@@ -24,7 +24,7 @@ main thread (ShaderPassThrough.Capture, once a frame)
       SetGlobalTexture(_GrabTexture, stand-in)
       per renderer/material: IssuePluginEvent(Begin | tag) ; DrawRenderer(r, mat, sub, PassThroughShaderPass(mat))
       screen effect:         IssuePluginEvent(Begin | 0xfffe) ; Blit(screenSource, target, copy of the game's material)
-      IssuePluginEvent(End)
+      IssuePluginEvent(Frame | frame count) ; IssuePluginEvent(End)
   helper.Render()
   PrepareReplay: projection, frame/grab/screen texture identities, upload textures the draws sample
 
@@ -35,7 +35,8 @@ render thread (native/hostpass11, UnityRTXHostPass.dll)
   capture.cpp  between Begin and End: each draw recorded with copies of its state and data
   shaders.cpp  DXBC -> SPIR-V (native/deps/dxbc, DXVK's compiler), resources mapped to bindings
 
-presenting thread (Remix render thread, ShaderPassThrough.Submit before each present)
+presenting thread (Remix render thread, ShaderPassThrough.Submit before each present: the
+capture of the frame it presents, not the newest, so both have the same camera)
   replay.cpp   host passes over the path-traced frame (stains go on its surfaces' paint instead,
                under glass, fog and particles, where the runtime has
                REMIXAPI_HOST_TARGET_SURFACE_PAINT_EXT):
@@ -50,7 +51,9 @@ Things to know about the pipeline:
 - UnityRTX suppresses the game's world cameras, so the helper camera's draws are the only
   draws of those renderers Unity makes.
 - The replay depth-tests each draw against the path-traced depth, converted to the helper
-  camera's projection. It never writes depth.
+  camera's projection. Opaque draws write their own depth as well: where a wall is a ray
+  portal the path-traced depth is of what shows through it, so without that a wall behind
+  another, or a box's back faces, would draw over the one in front.
 - Path-traced sheets (glass, water, blended surfaces) in front of an opaque draw:
   - The opaque draws test against the depth of the first surface that isn't a sheet
     (`REMIXAPI_HOST_TARGET_VIEW_OPAQUE_DEPTH_EXT`), so they're drawn behind sheets too.

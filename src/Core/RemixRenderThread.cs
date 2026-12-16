@@ -487,7 +487,7 @@ namespace UnityRemix
                     };
                     
                     ShaderPassThrough.SetStainView(in presentedCamera);
-                    ShaderPassThrough.Submit();
+                    ShaderPassThrough.Submit(presentedFrame);
                     renderPhaseSw.Restart();
                     var result = presentFunc(ref presentInfo);
                     presentMs = renderPhaseSw.Elapsed.TotalMilliseconds;
@@ -562,6 +562,7 @@ namespace UnityRemix
         /// </summary>
         // The camera of the frame being rendered (for host passes drawn over it).
         private RemixFrameCapture.CameraData presentedCamera;
+        private int presentedFrame = -1;
 
         private bool RenderGameGeometry()
         {
@@ -575,6 +576,7 @@ namespace UnityRemix
             }
             
             presentedCamera = state.camera;
+            presentedFrame = state.frameCount;
             // Setup camera - CRITICAL for rendering!
             if (state.camera.valid)
             {

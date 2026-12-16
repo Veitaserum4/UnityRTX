@@ -3,15 +3,37 @@
 // and index data they read, the textures' identities and sampler states).
 #include "hostpass.h"
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 
 namespace urtx {
   namespace {
     bool g_capturing = false;
     uint32_t g_tag = 0;
-    std::vector<Draw> g_draws, g_last;
+    std::vector<Draw> g_draws;
     uint64_t g_captures = 0;
+    // The finished captures from the last presented frame's on, in the order
+    // they finished; Unity can be several frames ahead of the presenting thread.
+    struct Capture {
+      uint16_t frame = 0;
+      std::vector<Draw> draws;
+    };
+    constexpr size_t kMaxCaptures = 32;
+    constexpr auto kCaptureWait = std::chrono::milliseconds(16);
+    std::deque<Capture> g_finished;
+    std::condition_variable g_finishedOne;
+    uint16_t g_frame = 0;
+    uint64_t g_waited = 0, g_missed = 0; // presents that waited for their capture, and went without
+
+    void finish(uint16_t frame, std::vector<Draw> &&draws) { // under the lock
+      g_finished.push_back({frame, std::move(draws)});
+      if (g_finished.size() > kMaxCaptures)
+        g_finished.pop_front();
+      g_finishedOne.notify_all();
+    }
 
     std::vector<ConstantBuffer> constants(ID3D11DeviceContext *context, ID3D11Buffer *const *bound,
                                           const ShaderPtr &shader) {
@@ -42,17 +64,23 @@ namespace urtx {
   void endCapture() {
     ++counters().ends;
     std::lock_guard l(lock());
-    if (!g_capturing)
+    if (!g_capturing) {
+      finish(g_frame, {});
       return;
+    }
     g_capturing = false;
-    g_last = std::move(g_draws);
+    finish(g_frame, std::move(g_draws));
     g_draws.clear();
     ++g_captures;
   }
-  bool capturing() { return g_capturing; }
-  void clearCapture() {
+  void captureFrame(uint16_t frame) {
     std::lock_guard l(lock());
-    g_last.clear();
+    g_frame = frame;
+  }
+  bool capturing() { return g_capturing; }
+  void clearCapture(uint16_t frame) {
+    std::lock_guard l(lock());
+    finish(frame, {});
   }
 
   void recordDraw(ID3D11DeviceContext *context, uint32_t indexCount, uint32_t startIndex, int32_t baseVertex,
@@ -185,24 +213,51 @@ namespace urtx {
 
   std::vector<Draw> lastCapture() {
     std::lock_guard l(lock());
-    return g_last;
+    return g_finished.empty() ? std::vector<Draw>() : g_finished.back().draws;
+  }
+
+  std::vector<Draw> captureOf(int frame) {
+    if (frame < 0)
+      return lastCapture();
+    const auto wanted = uint16_t(frame);
+    std::unique_lock l(lock());
+    const Capture *found = nullptr;
+    auto find = [&] {
+      for (const auto &c : g_finished)
+        if (c.frame == wanted)
+          found = &c;
+      return found != nullptr;
+    };
+    if (!find()) {
+      ++g_waited;
+      if (!g_finishedOne.wait_for(l, kCaptureWait, find))
+        ++g_missed;
+    }
+    if (!found)
+      return g_finished.empty() ? std::vector<Draw>() : g_finished.back().draws;
+    auto draws = found->draws;
+    std::erase_if(g_finished, [&](const Capture &c) { return int16_t(uint16_t(c.frame - wanted)) < 0; });
+    return draws;
   }
 
   std::string report() {
     std::lock_guard l(lock());
+    static const std::vector<Draw> none;
+    const auto &last = g_finished.empty() ? none : g_finished.back().draws;
     std::string out;
     char line[512];
     const auto &c = counters();
     std::snprintf(line, sizeof(line),
                   "%llu captures; the last: %zu draws | events: %llu begins, %llu ends | draws in the window: %llu "
                   "immediate, %llu other contexts | all draws: %llu immediate, %llu other contexts | hooked calls %llu, draw "
-                  "rehooks %llu\n",
-                  (unsigned long long)g_captures, g_last.size(), (unsigned long long)c.begins,
+                  "rehooks %llu | presents that waited for their frame's capture %llu, went without it %llu\n",
+                  (unsigned long long)g_captures, last.size(), (unsigned long long)c.begins,
                   (unsigned long long)c.ends, (unsigned long long)c.windowImmediate, (unsigned long long)c.windowOther,
                   (unsigned long long)c.drawsImmediate, (unsigned long long)c.drawsOther,
-                  (unsigned long long)stateCalls(), (unsigned long long)rehooks());
+                  (unsigned long long)stateCalls(), (unsigned long long)rehooks(),
+                  (unsigned long long)g_waited, (unsigned long long)g_missed);
     out += line;
-    for (const auto &d : g_last) {
+    for (const auto &d : last) {
       std::snprintf(line, sizeof(line),
                     "draw tag %u: vs %016llx (%s, %zu bytes SPIR-V) ps %016llx (%s, %zu bytes), %zu indices, %u vertices, "
                     "%zu streams, topology %d, viewport %.0fx%.0f, blend %d (%d %d %d, mask %d)\n",

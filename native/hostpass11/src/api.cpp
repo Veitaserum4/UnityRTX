@@ -2,7 +2,8 @@
 //   UnityRTXHostPass_Install(ID3D11Device *) hooks Unity's device (once);
 //   UnityRTXHostPass_RenderEvent() is the UnityRenderingEvent callback a
 //     CommandBuffer.IssuePluginEvent runs on the render thread: event ids
-//     kBegin | tag open (or continue) the capture with that tag, kEnd closes it;
+//     kBegin | tag open (or continue) the capture with that tag, kEnd closes it,
+//     kFrame | frame (low 16 bits) before that names the frame it is of;
 //   UnityRTXHostPass_Report(buffer, bytes) writes the last capture's summary;
 //   UnityRTXHostPass_BindRemix(HMODULE) finds remix.dll's host-pass entry points;
 //   UnityRTXHostPass_SetFrameTexture / SetProjection / SetTexture (main thread)
@@ -14,14 +15,15 @@
 //     screen effect's draws (tag kScreenTag) sample as the composed frame;
 //   UnityRTXHostPass_SetStains (main thread) / SetStainView (the presenting
 //     thread) give the blood stains drawn over the frame and its camera;
-//   UnityRTXHostPass_Submit() (the presenting thread, before each present)
-//     submits the stains and the last capture as host passes.
+//   UnityRTXHostPass_Submit(frame) (the presenting thread, before each present)
+//     submits the stains and that frame's capture as host passes;
+//   UnityRTXHostPass_ClearCapture(frame) (main thread): that frame has none.
 #include "hostpass.h"
 #include <algorithm>
 #include <cstring>
 
 namespace {
-  constexpr int kBegin = 0x55520000, kEnd = 0x5552ffff;
+  constexpr int kBegin = 0x55520000, kEnd = 0x5552ffff, kFrame = 0x55530000;
   bool g_installed = false;
 
   void __stdcall renderEvent(int id) {
@@ -29,6 +31,8 @@ namespace {
       urtx::endCapture();
     else if ((id & 0xffff0000) == kBegin)
       urtx::beginCapture(uint32_t(id & 0xffff));
+    else if ((id & 0xffff0000) == kFrame)
+      urtx::captureFrame(uint16_t(id & 0xffff));
   }
 } // namespace
 
@@ -68,8 +72,8 @@ __declspec(dllexport) void UnityRTXHostPass_SetStains(const float *vertices, int
 }
 __declspec(dllexport) void UnityRTXHostPass_SetStainView(const float *rows) { urtx::setStainView(rows); }
 __declspec(dllexport) void UnityRTXHostPass_SetLayersView(int view) { urtx::setLayersView(view); }
-__declspec(dllexport) int UnityRTXHostPass_Submit() { return urtx::submit(); }
-__declspec(dllexport) void UnityRTXHostPass_ClearCapture() { urtx::clearCapture(); }
+__declspec(dllexport) int UnityRTXHostPass_Submit(int frame) { return urtx::submit(frame); }
+__declspec(dllexport) void UnityRTXHostPass_ClearCapture(int frame) { urtx::clearCapture(uint16_t(frame)); }
 
 __declspec(dllexport) int UnityRTXHostPass_Report(char *buffer, int bytes) {
   const std::string text = urtx::report() + urtx::submitReport() + "\n";

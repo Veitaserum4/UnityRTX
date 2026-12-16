@@ -21,7 +21,7 @@ namespace UnityRemix
     public static class ShaderPassThrough
     {
         private const string Dll = "UnityRTXHostPass";
-        private const int BeginEvent = 0x55520000, EndEvent = 0x5552ffff;
+        private const int BeginEvent = 0x55520000, EndEvent = 0x5552ffff, FrameEvent = 0x55530000;
         private const int ScreenTag = 0xfffe; // a screen effect's draw (hostpass.h kScreenTag)
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadLibraryW(string path);
@@ -37,13 +37,13 @@ namespace UnityRemix
         [DllImport(Dll)] private static extern int UnityRTXHostPass_MissingTextures([Out] IntPtr[] resources, [Out] int[] sizes, int max);
         [DllImport(Dll)] private static extern void UnityRTXHostPass_SetStains(float[] vertices, int quads, IntPtr atlas);
         [DllImport(Dll)] private static extern void UnityRTXHostPass_SetStainView(float[] rows);
-        [DllImport(Dll)] private static extern int UnityRTXHostPass_Submit();
+        [DllImport(Dll)] private static extern int UnityRTXHostPass_Submit(int frame);
         [DllImport(Dll)] private static extern void UnityRTXHostPass_SetLayersView(int view);
 
         /// <summary>[Debug] PassThroughLayersView: what the walls' sheet composition reads, shown.</summary>
         public static BepInEx.Configuration.ConfigEntry<int> LayersView;
         private static bool layersViewAvailable = true;
-        [DllImport(Dll)] private static extern void UnityRTXHostPass_ClearCapture();
+        [DllImport(Dll)] private static extern void UnityRTXHostPass_ClearCapture(int frame);
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate void GetDeviceD(IntPtr self, out IntPtr device);
@@ -64,7 +64,6 @@ namespace UnityRemix
         private static int lastDrawCount = -1;
         private static int reports;
         private static readonly Plane[] frustum = new Plane[6];
-        private static bool captureCleared;
         private static Texture frameTexture;
         private static IntPtr frameTexturePtr;
         // Bound as _GrabTexture for the draws (their GrabPass is not drawn): the replay samples
@@ -182,8 +181,13 @@ namespace UnityRemix
         /// </summary>
         public static void Capture(Camera main, int frame)
         {
-            if (!installed || main == null)
+            if (!installed)
                 return;
+            if (main == null)
+            {
+                UnityRTXHostPass_ClearCapture(frame);
+                return;
+            }
             captureTime.Start();
             try { CaptureVisible(main, frame); }
             finally { captureTime.Stop(); }
@@ -210,14 +214,9 @@ namespace UnityRemix
             if (renderers.Count == 0 && screenEffect == null)
             {
                 ++culledFrames;
-                if (!captureCleared)
-                {
-                    UnityRTXHostPass_ClearCapture();
-                    captureCleared = true;
-                }
+                UnityRTXHostPass_ClearCapture(frame);
                 return;
             }
-            captureCleared = false;
             ++capturedFrames;
             EnsureHelper(main);
             helper.CopyFrom(main);
@@ -265,6 +264,7 @@ namespace UnityRemix
                 else
                     commands.Blit(screenSource, new RenderTargetIdentifier(target), screenCopy);
             }
+            commands.IssuePluginEvent(renderEvent, FrameEvent | (frame & 0xffff));
             commands.IssuePluginEvent(renderEvent, EndEvent);
             helper.Render();
 
@@ -642,8 +642,11 @@ namespace UnityRemix
                     sentVersions[entry.Key] = (texture, unchecked(texture.updateCount + 1));
         }
 
-        /// <summary>The presenting thread, before each present: the last capture as host passes.</summary>
-        public static void Submit()
+        /// <summary>
+        /// The presenting thread, before each present: the capture of <paramref name="frame"/> (Capture's),
+        /// whose camera is presented, as host passes. Below 0: the last one.
+        /// </summary>
+        public static void Submit(int frame)
         {
             if (!bound)
                 return;
@@ -653,7 +656,7 @@ namespace UnityRemix
                 try { UnityRTXHostPass_SetLayersView(LayersView?.Value ?? 0); }
                 catch (EntryPointNotFoundException) { layersViewAvailable = false; }
             }
-            try { UnityRTXHostPass_Submit(); }
+            try { UnityRTXHostPass_Submit(frame); }
             catch (Exception e)
             {
                 bound = false;

@@ -646,7 +646,7 @@ namespace urtx {
     return count;
   }
 
-  int submit() {
+  int submit(int frame) {
     if (!g_submit)
       return 0;
     void *frameTexture = nullptr, *grabTexture = nullptr, *screenSource = nullptr;
@@ -693,7 +693,7 @@ namespace urtx {
     }
 
     // Screen effects apart: they follow everything else, over the composed frame.
-    auto draws = lastCapture();
+    auto draws = captureOf(frame);
     std::vector<Draw> screen;
     for (auto it = draws.begin(); it != draws.end();)
       if (it->tag == kScreenTag) {
@@ -815,9 +815,15 @@ namespace urtx {
           skipped = "draw tag " + std::to_string(d.tag) + ": " + why;
         return false;
       };
+      // Each leaves its depth, as it did in Unity: the runtime's is of what
+      // shows through the walls (their ray portals), which hides neither a wall
+      // behind another nor a box's back faces (host passes cull none).
       for (const auto &d : draws)
-        if (!blended(d) && replay(d, frameTarget))
+        if (!blended(d) && replay(d, frameTarget)) {
+          if (depthTest)
+            passes.back().info.depth |= REMIXAPI_HOST_DEPTH_WRITE_EXT;
           ++opaqueReplayed;
+        }
       if (layers && behind && opaqueReplayed) {
         const int push[3] = {layersView, 0, 0};
         Pass glass = fullScreen(g_glassFs, 0, 0, 0, push, sizeof(push));
@@ -841,8 +847,18 @@ namespace urtx {
         again.info.targetHeight = height;
         passes.push_back(std::move(again));
         grabCopy();
-        if (depthTest && layers)
+        if (depthTest && layers) {
           frameDepth(REMIXAPI_HOST_TARGET_VIEW_DEPTH_EXT, false);
+          // The walls' own depth again.
+          const size_t first = passes.size();
+          masks(Mask{g_maskFs,
+                     REMIXAPI_HOST_TARGET_FRAME_DEPTH_EXT,
+                     {{0, kFrameCopy, 0, 1, 1}, {1, wallDepth, 0, 1, 1}}});
+          for (size_t i = first; i < passes.size(); ++i) {
+            passes[i].info.depth = depthTest | REMIXAPI_HOST_DEPTH_WRITE_EXT;
+            passes[i].info.colorWriteMask = 0;
+          }
+        }
       }
       for (const auto &d : draws)
         if (blended(d))

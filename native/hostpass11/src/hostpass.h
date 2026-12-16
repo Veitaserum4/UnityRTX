@@ -102,12 +102,20 @@ namespace urtx {
   // Capture (capture.cpp), on the render thread.
   void beginCapture(uint32_t tag);
   void endCapture();
+  // The frame the open capture is of (the low 16 bits of UnityRTX's count).
+  void captureFrame(uint16_t frame);
   bool capturing();
-  void clearCapture(); // nothing to replay (none of the marked renderers in view)
+  void clearCapture(uint16_t frame); // nothing to replay (none of the marked renderers in view)
   void recordDraw(ID3D11DeviceContext *context, uint32_t indexCount, uint32_t startIndex, int32_t baseVertex,
                   uint32_t vertexCount, uint32_t startVertex, bool indexed);
   // The last finished capture's draws (copied out under the lock).
   std::vector<Draw> lastCapture();
+  // The draws of `frame`'s capture, whose camera the presented frame has:
+  // another frame's walls slide against the scene while the camera moves.
+  // Unity's render thread may not have run it yet: waited for, briefly, then
+  // the last finished one. Captures of earlier frames are let go. Below 0: the
+  // last one.
+  std::vector<Draw> captureOf(int frame);
   std::string report();
 
   // Context state the hooks track (immediate context only).
@@ -146,7 +154,7 @@ namespace urtx {
   uint64_t stateCalls(); // every call through a hooked context slot
   uint64_t rehooks();    // draw slots d3d11 rewrote and the hooks took back
 
-  // Replay (replay.cpp): the last capture as OpenRemix host passes.
+  // Replay (replay.cpp): a frame's capture as OpenRemix host passes.
   bool bindRemix(HMODULE remix);
   void setFrameTexture(void *resource);                     // the texture the frame replaces
   // A second texture the frame replaces: the stand-in UnityRTX binds as
@@ -174,7 +182,7 @@ namespace urtx {
   // A diagnostic view of what the walls' sheet composition reads (glass.frag):
   // 0 none, 1 transmittance, 2 the walls' pixels, 3 the depths.
   void setLayersView(int view);
-  int submit(); // the presenting thread, before each present: passes submitted
+  int submit(int frame); // the presenting thread, before each present (captureOf): passes submitted
   std::string submitReport();
 
   bool install(ID3D11Device *device);
