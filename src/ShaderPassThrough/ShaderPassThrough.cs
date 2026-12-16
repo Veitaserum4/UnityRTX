@@ -285,13 +285,14 @@ namespace UnityRemix
         }
 
         /// <summary>
-        /// Main thread: whether blood stains can be drawn over the frame (SetStains), as the game
-        /// composites them, instead of as geometry.
+        /// Main thread: whether blood stains can be drawn by host passes (SetStains), as the game
+        /// composites them, instead of as geometry. They lie under glass, fog and particles with a
+        /// remix.dll that paints surfaces, over them with an older one.
         /// </summary>
         public static bool CanDrawStains => Bind();
 
         /// <summary>
-        /// Main thread, when they change: the stains drawn over the frame, quads of (x, y, z, u, v)
+        /// Main thread, when they change: the stains host passes draw, quads of (x, y, z, u, v)
         /// vertices (world space, atlas coordinates as Unity samples it) over <paramref name="atlas"/>,
         /// whose pixels are sent once. Null or no quads: none.
         /// </summary>

@@ -36,7 +36,9 @@ render thread (native/hostpass11, UnityRTXHostPass.dll)
   shaders.cpp  DXBC -> SPIR-V (native/deps/dxbc, DXVK's compiler), resources mapped to bindings
 
 presenting thread (Remix render thread, ShaderPassThrough.Submit before each present)
-  replay.cpp   host passes over the path-traced frame:
+  replay.cpp   host passes over the path-traced frame (stains go on its surfaces' paint instead,
+               under glass, fog and particles, where the runtime has
+               REMIXAPI_HOST_TARGET_SURFACE_PAINT_EXT):
                stains -> copy frame (kFrameCopy) -> frame depth from Remix's view depth
                (behind its sheets, with opaque draws) -> [opaque draws: "behind the walls"
                fill] -> opaque draws, depth-tested -> [the sheets put back over them:
@@ -180,7 +182,7 @@ Get the shader's passes, properties and disassembly before writing code. See
 - New exports go in `api.cpp`, with the matching `[DllImport]` in `ShaderPassThrough.cs`.
 - Avoid **game-specific** native code.
   - Exception: something the game's own shader can't be replayed for, such as ULTRAKILL's
-    blood stain overlay (`stain.vert/frag`), which composites the game's stain quads.
+    blood stain overlay (`stain.vert`, `stain_paint.frag`, `stain.frag`), which composites the game's stain quads.
   - Keep such code small, behind its own export, and driven by the profile.
 - The replay's own GLSL shaders live in `native/hostpass11/shaders/`. They're compiled to C
   arrays at build time (listed in `meson.build`).

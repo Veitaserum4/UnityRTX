@@ -25,8 +25,15 @@
 #include "fullscreen.vert.inc"
 #include "stain.frag.inc"
 #include "stain.vert.inc"
+#include "stain_paint.frag.inc"
 #include "wall_mask.frag.inc"
 #include "wall_mask_glass.frag.inc"
+
+// An OpenRemix checkout older than the surface paint builds without it.
+#ifndef REMIXAPI_HOST_TARGET_SURFACE_PAINT_EXT
+#define REMIXAPI_HOST_TARGET_SURFACE_PAINT_EXT ((remixapi_HostTargetHandleEXT)0xffffffff00000006ull)
+#define REMIXAPI_HOST_PASS_SURFACE_PAINT_EXT 16u
+#endif
 
 namespace urtx {
   namespace {
@@ -96,6 +103,10 @@ namespace urtx {
     bool g_stainViewSet = false;
     remixapi_HostShaderHandleEXT g_stainVs = 0, g_stainFs = 0;
     bool g_stainFailed = false;
+    // The runtime paints surfaces (REMIXAPI_HOST_PASS_SURFACE_PAINT_EXT): the
+    // stains lie under glass, water, fog and particles. Without it they are
+    // drawn over the finished frame, and so over those. Set with the shaders.
+    bool g_stainPaint = false;
 
     bool uploaded(void *resource) {
       std::lock_guard l(g_settingsLock);
@@ -441,6 +452,15 @@ namespace urtx {
         return false;
       if (g_stainVs && g_stainFs)
         return true;
+      if (g_statistics) {
+        remixapi_HostPassStatisticsEXT s{};
+        s.structSize = sizeof(s);
+        g_stainPaint = g_statistics(&s) == REMIXAPI_ERROR_CODE_SUCCESS && s.structSize >= sizeof(s) &&
+                       (s.passFlags & REMIXAPI_HOST_PASS_SURFACE_PAINT_EXT);
+      }
+      log(g_stainPaint ? "stains are painted on the path-traced surfaces"
+                       : "this remix.dll has no surface paint (REMIXAPI_HOST_TARGET_SURFACE_PAINT_EXT): stains show "
+                         "over glass, water and particles");
       remixapi_HostShaderInfoEXT info{};
       info.sType = REMIXAPI_STRUCT_TYPE_HOST_SHADER_INFO_EXT;
       info.pushConstantBytes = 64;
@@ -455,8 +475,8 @@ namespace urtx {
         return false;
       }
       info.stage = REMIXAPI_HOST_SHADER_FRAGMENT_EXT;
-      info.code = stain_frag;
-      info.codeBytes = sizeof(stain_frag);
+      info.code = g_stainPaint ? stain_paint_frag : stain_frag;
+      info.codeBytes = g_stainPaint ? sizeof(stain_paint_frag) : sizeof(stain_frag);
       info.bindings = two;
       info.bindingCount = 2;
       if (g_register(&info, &g_stainFs) != REMIXAPI_ERROR_CODE_SUCCESS) {
@@ -467,18 +487,22 @@ namespace urtx {
       return true;
     }
 
-    // The stains as one draw on the frame (a multiply blend), or none.
+    // The stains as one draw on the surfaces' paint or the frame (a multiply
+    // blend), or none.
     bool stainPass(const std::vector<float> &vertices, void *atlas, const float view[16], Pass &pass) {
       const size_t quads = vertices.size() / 20;
       if (!quads || !atlas || !stainShaders())
         return false;
       auto &info = pass.info;
       info.kind = REMIXAPI_HOST_PASS_DRAW_EXT;
-      info.target = 0; // the frame
+      info.target = g_stainPaint ? REMIXAPI_HOST_TARGET_SURFACE_PAINT_EXT : 0; // else the frame
       info.vertexShader = g_stainVs;
       info.fragmentShader = g_stainFs;
       pass.samplers.push_back({0, reinterpret_cast<remixapi_HostTargetHandleEXT>(atlas), 0, 1, 1});
-      pass.samplers.push_back({1, REMIXAPI_HOST_TARGET_VIEW_DEPTH_EXT, 0, 1, 1});
+      pass.samplers.push_back({1,
+                               g_stainPaint ? REMIXAPI_HOST_TARGET_VIEW_OPAQUE_DEPTH_EXT
+                                            : REMIXAPI_HOST_TARGET_VIEW_DEPTH_EXT,
+                               0, 1, 1});
       pass.vertexData.emplace_back(reinterpret_cast<const uint8_t *>(vertices.data()),
                                    reinterpret_cast<const uint8_t *>(vertices.data() + quads * 20));
       pass.vertexBindings.push_back({nullptr, uint32_t(quads * 20 * sizeof(float)), 5 * sizeof(float)});

@@ -264,7 +264,7 @@ namespace UnityRemix.Games.Ultrakill
                 if (RemixImGui.Checkbox("Blood stains as the game draws them", ref value))
                     overlay.Value = value;
                 if (RemixImGui.IsItemHovered())
-                    RemixImGui.SetTooltip("Composites stains over the image exactly as the game does (cheaper, not in reflections). " +
+                    RemixImGui.SetTooltip("Multiplies the stains onto the surfaces as the game does (cheaper, not in reflections). " +
                                           "Off: path-traced wet paint (glossy, in reflections).");
             }
             var prune = UltrakillBloodStains.Prune;

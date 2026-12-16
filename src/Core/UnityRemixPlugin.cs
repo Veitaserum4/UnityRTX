@@ -223,7 +223,7 @@ namespace UnityRemix
                     new BepInEx.Configuration.AcceptableValueRange<int>(0, 3)));
 
             Games.Ultrakill.UltrakillBloodStains.Overlay = Config.Bind("Ultrakill", "BloodStainOverlay", false,
-                "ULTRAKILL's blood stains drawn over the frame as the game composites them (exact look, cheaper, " +
+                "ULTRAKILL's blood stains multiplied onto the surfaces as the game composites them (its look, cheaper, " +
                 "in no reflection) instead of path-traced as wet paint (in reflections, glossy).");
             Games.Ultrakill.UltrakillBloodStains.Prune = Config.Bind("Ultrakill", "BloodStainPruning", true,
                 "Path-traced blood stains that other stains wholly cover are left out (the game shows the union " +

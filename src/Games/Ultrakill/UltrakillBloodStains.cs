@@ -21,8 +21,8 @@ namespace UnityRemix.Games.Ultrakill
     /// edge) and every ray sees it, so the blood shows in reflections; its finish
     /// (remixapi_MaterialInfoPaintFinishEXT) makes the surface under it glossy, as wet.
     /// With Overlay set and host passes available (ShaderPassThrough.CanDrawStains), the
-    /// stains are instead drawn as the game composites them over the path-traced frame:
-    /// its exact look, at no tracing cost, but in no reflection.
+    /// stains are instead multiplied onto the path-traced surfaces as the game composites
+    /// them: its look, at no tracing cost, but in no reflection.
     /// </summary>
     internal sealed class UltrakillBloodStains
     {
@@ -33,7 +33,7 @@ namespace UnityRemix.Games.Ultrakill
         // How far the paint lies above its surface (OpenRemix attaches paint within 5 cm).
         private const float PaintLift = 0.01f;
 
-        /// <summary>Config: draw the stains over the frame as the game does (host passes) instead of path-traced.</summary>
+        /// <summary>Config: multiply the stains onto the surfaces as the game does (host passes) instead of path-traced.</summary>
         public static BepInEx.Configuration.ConfigEntry<bool> Overlay;
         /// <summary>Config: leave out traced stains that other stains wholly cover (UltrakillStainPruner).</summary>
         public static BepInEx.Configuration.ConfigEntry<bool> Prune;
