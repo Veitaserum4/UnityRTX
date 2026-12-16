@@ -124,7 +124,7 @@ namespace UnityRemix
             shownSent = shown;
         }
 
-        // Main thread, each frame.
+        // Main thread, each frame once the device is ready.
         public void Update()
         {
             UpdateShown();

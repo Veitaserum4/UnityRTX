@@ -799,7 +799,10 @@ namespace UnityRemix
 
             ApplyAutoPbrSettingChange();
             materialManager?.UpdateWetness(Time.unscaledDeltaTime);
-            skyControl?.Update();
+            // Not before the device is ready: Startup holds OpenRemix's API lock while it waits on this
+            // thread's window messages, so a call made meanwhile hangs both.
+            if (renderThread != null && renderThread.DeviceReady)
+                skyControl?.Update();
 
             // Engine frame throttling and DeltaTime slow-motion prevention
             if (initialSingleWindowEnabled)
