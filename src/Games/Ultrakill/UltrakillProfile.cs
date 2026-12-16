@@ -369,7 +369,8 @@ namespace UnityRemix.Games.Ultrakill
 
         // ULTRAKILL's light shafts: the LightPillar materials (under windows and lamps, Greed's
         // skylights, 5-2's lighthouse), LightLighter(er) (7-2's windows), LightShaft (7-S) and
-        // Minos's searchlights, additive meshes fading along their length.
+        // Minos's searchlights, additive meshes fading along their length. The museum's sunbeams
+        // share "glow sunlight" with its roof's glass panes, which are static batched; the beams are not.
         public override bool IsLightShaft(Renderer renderer)
         {
             var material = renderer.sharedMaterial;
@@ -379,7 +380,8 @@ namespace UnityRemix.Games.Ultrakill
             return name.IndexOf("LightPillar", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    name.IndexOf("LightLighter", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    name.IndexOf("LightShaft", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                   name.IndexOf("SearchLight", StringComparison.OrdinalIgnoreCase) >= 0;
+                   name.IndexOf("SearchLight", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   (name.StartsWith("glow sunlight", StringComparison.OrdinalIgnoreCase) && !renderer.isPartOfStaticBatch);
         }
 
         // ULTRAKILL/Master marks what it blends with TRANSPARENCY; without it the surface is

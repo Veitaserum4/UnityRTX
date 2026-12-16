@@ -11,8 +11,10 @@ namespace UnityRemix
     /// Fake light shafts (an additive cone or box a game draws for god rays, GameProfile.IsLightShaft)
     /// drawn as glowing air (remixapi_DrawVolumeShaftsEXT) instead of as their sheets: brighter seen
     /// through more of them, cut softly by the walls they meet. The mesh is fitted once to a tapered
-    /// box along its longest side, from its brighter (else narrower) end; its vertex colours' fade
-    /// along that side is the shaft's. The mesh itself is then not path-traced.
+    /// box, or to a cone or cylinder when its ends are round, along its fade (else its longest side),
+    /// from its brighter (else narrower) end; its vertex colours' fade along that side is the shaft's.
+    /// A tube bright at its wall and dark further in (a hot pipe's glow) is fitted to a hollow one.
+    /// The mesh itself is then not path-traced.
     /// </summary>
     internal static class LightShafts
     {
@@ -27,6 +29,8 @@ namespace UnityRemix
         {
             public Vector3 origin, axis, u, v;
             public float nearU, nearV, farU, farV, nearBright, farBright;
+            public bool round; // both caps round (or one a point): a cone or cylinder
+            public float hollow; // over 0: glows at its wall, fading inward over this part of its radius
             public string source;
         }
 
@@ -87,7 +91,9 @@ namespace UnityRemix
                     log?.LogInfo($"[LightShafts] '{renderer.name}' ({renderer.sharedMaterial.name}) drawn as a volume: " +
                                  $"{fit.source}{(world ? " (world space)" : "")}, length {fit.axis.magnitude:F2}, near {fit.nearU:F2}x{fit.nearV:F2}, " +
                                  $"far {fit.farU:F2}x{fit.farV:F2}, brightness {fit.nearBright:F2} to {fit.farBright:F2}" +
-                                 (IsBeam(fit) ? ", a beam: the game's strength" : ""));
+                                 (fit.round ? ", round" : "") +
+                                 (fit.hollow > 0 ? $", hollow over {fit.hollow:F2} of its radius: the game's strength" :
+                                  IsBeam(fit) ? ", a beam: the game's strength" : ""));
                 }
             }
             return yes;
@@ -157,6 +163,10 @@ namespace UnityRemix
             // dark it usually crosses; the strength is for room-sized shafts.
             float strength = IsBeam(fit) ? 1f : Brightness.Value;
             float scale = faces * fit.nearBright / Mathf.Max(thickness, 1e-3f) / (1f - 0.5f * softness) * strength;
+            // A hollow tube is drawn as rings across it, seen looking down it: one ring's glow over
+            // its length, at the game's strength (the rings of a pipe's segments add up along it).
+            if (fit.hollow > 0)
+                scale = fit.nearBright / Mathf.Max(axis.magnitude, 1e-3f);
             if (RemixMaterialManager.EmissionInLightUnits == null || RemixMaterialManager.EmissionInLightUnits.Value)
                 scale *= RemixMaterialManager.UnlitRadianceScale;
             Color linear = QualitySettings.activeColorSpace == ColorSpace.Linear ? glow : glow.linear;
@@ -171,9 +181,11 @@ namespace UnityRemix
                 farScaleV = scaleV,
                 radiance = new RemixAPI.remixapi_Float3D(linear.r * scale, linear.g * scale, linear.b * scale),
                 farFade = fit.nearBright > 0 ? fit.farBright / fit.nearBright : 1f,
-                softness = softness,
-                shape = RemixAPI.REMIXAPI_VOLUME_SHAFT_BOX_EXT,
-                flags = Shadows.Value ? RemixAPI.REMIXAPI_VOLUME_SHAFT_SHADOWED_EXT : 0u
+                softness = fit.hollow > 0 ? fit.hollow : softness,
+                shape = fit.round ? RemixAPI.REMIXAPI_VOLUME_SHAFT_ELLIPSE_EXT : RemixAPI.REMIXAPI_VOLUME_SHAFT_BOX_EXT,
+                // A hollow tube's light comes from its wall, not from an end: nothing in it casts a shadow along it.
+                flags = fit.hollow > 0 ? RemixAPI.REMIXAPI_VOLUME_SHAFT_HOLLOW_EXT
+                      : Shadows.Value ? RemixAPI.REMIXAPI_VOLUME_SHAFT_SHADOWED_EXT : 0u
             };
         }
 
@@ -202,6 +214,9 @@ namespace UnityRemix
             }
             if (mesh == null)
                 return null;
+            // Several materials: the first one's part, whose glow the shaft takes.
+            if (subMesh < 0 && mesh.subMeshCount > 1)
+                subMesh = 0;
             int id = mesh.GetInstanceID() * 397 ^ subMesh;
             if (fits.TryGetValue(id, out var cached))
                 return cached;
@@ -335,8 +350,10 @@ namespace UnityRemix
                 return null;
             Vector3 near = (brightMin + brightMax) * 0.5f, far = (darkMin + darkMax) * 0.5f;
             Vector3 axis = far - near;
-            if (axis.magnitude <= 1e-4f)
-                return null;
+            // Bright and dark around the same centre: no fade along it, but maybe one inward.
+            Vector3 whole = Vector3.Max(brightMax, darkMax) - Vector3.Min(brightMin, darkMin);
+            if (axis.magnitude <= Mathf.Max(1e-4f, 0.01f * whole.magnitude))
+                return FitHollow(vertices, colors, threshold, near);
             Vector3 along = axis.normalized;
             // Across: the coordinate axis least along the shaft, made perpendicular to it.
             Vector3 seed = Mathf.Abs(along.x) <= Mathf.Abs(along.y) && Mathf.Abs(along.x) <= Mathf.Abs(along.z) ? Vector3.right
@@ -346,11 +363,15 @@ namespace UnityRemix
             // How far each end reaches along the axis past its centre: a window's shaft starts on the
             // window's plane and ends on the floor's, neither square to it.
             float back = 0, ahead = 0;
+            var nearPoints = new List<Vector2>(brightCount);
+            var farPoints = new List<Vector2>(darkCount);
             for (int i = 0; i < vertices.Length; i++)
             {
                 bool bright = VertexBrightness(colors[i]) >= threshold;
                 Vector3 d = vertices[i] - (bright ? near : far);
-                float x = Mathf.Abs(Vector3.Dot(d, u)), y = Mathf.Abs(Vector3.Dot(d, v));
+                var point = new Vector2(Vector3.Dot(d, u), Vector3.Dot(d, v));
+                (bright ? nearPoints : farPoints).Add(point);
+                float x = Mathf.Abs(point.x), y = Mathf.Abs(point.y);
                 if (bright)
                 {
                     nearU = Mathf.Max(nearU, x);
@@ -372,11 +393,115 @@ namespace UnityRemix
             float length = axis.magnitude;
             Vector2 Half(Vector2 a, Vector2 b, float t) => Vector2.Max(a + (b - a) * t, 0.01f * Vector2.Max(a, b));
             Vector2 nearHalf = new Vector2(nearU, nearV), farHalf = new Vector2(farU, farV);
+            bool round = RoundCaps(nearPoints, ref nearHalf, farPoints, ref farHalf);
             Vector2 start = Half(nearHalf, farHalf, -back / length), end = Half(nearHalf, farHalf, 1f + ahead / length);
             var fit = new Fit { origin = near - along * back, axis = axis + along * (back + ahead), u = u, v = v,
-                                nearBright = brightSum / brightCount, farBright = darkSum / darkCount };
+                                nearBright = brightSum / brightCount, farBright = darkSum / darkCount, round = round };
             SetCaps(fit, start, end);
             return fit;
+        }
+
+        // A tube bright at its wall and dark further in, alike all along (the rings a game draws
+        // across a hot pipe): along the mesh axis about which every bright vertex is about as far
+        // out, and every dark one further in. Null when there is none, or the mesh is flat along it.
+        private static Fit FitHollow(Vector3[] vertices, Color32[] colors, float threshold, Vector3 centre)
+        {
+            Fit best = null;
+            float bestSpread = 1.2f;
+            for (int a = 0; a < 3; a++)
+            {
+                int b = (a + 1) % 3, c = (a + 2) % 3;
+                float lo = float.MaxValue, hi = float.MinValue, bright = 0;
+                var half = Vector2.zero;
+                var rim = new List<Vector2>();
+                for (int i = 0; i < vertices.Length; i++)
+                {
+                    lo = Mathf.Min(lo, vertices[i][a]);
+                    hi = Mathf.Max(hi, vertices[i][a]);
+                    float shade = VertexBrightness(colors[i]);
+                    if (shade < threshold)
+                        continue;
+                    var point = new Vector2(vertices[i][b] - centre[b], vertices[i][c] - centre[c]);
+                    rim.Add(point);
+                    half = Vector2.Max(half, new Vector2(Mathf.Abs(point.x), Mathf.Abs(point.y)));
+                    bright += shade;
+                }
+                if (half.x <= 1e-4f || half.y <= 1e-4f || hi - lo <= 0.05f * Mathf.Max(half.x, half.y))
+                    continue;
+                float inner = float.MaxValue, outer = 0, dark = 0;
+                foreach (var point in rim)
+                {
+                    float reach = new Vector2(point.x / half.x, point.y / half.y).magnitude;
+                    inner = Mathf.Min(inner, reach);
+                    outer = Mathf.Max(outer, reach);
+                }
+                for (int i = 0; i < vertices.Length; i++)
+                    if (VertexBrightness(colors[i]) < threshold)
+                        dark = Mathf.Max(dark, new Vector2((vertices[i][b] - centre[b]) / half.x, (vertices[i][c] - centre[c]) / half.y).magnitude);
+                if (inner <= 0 || dark >= 0.98f * inner || outer / inner >= bestSpread)
+                    continue;
+                bestSpread = outer / inner;
+                bool round = IsRound(rim, half, out float grow);
+                if (round)
+                    half *= grow;
+                var origin = centre;
+                origin[a] = lo;
+                best = new Fit { origin = origin, nearBright = bright / rim.Count, farBright = bright / rim.Count,
+                                 round = round, hollow = Mathf.Clamp(1f - dark / inner, 0.02f, 1f) };
+                best.axis[a] = hi - lo;
+                best.u[b] = 1;
+                best.v[c] = 1;
+                SetCaps(best, half, half);
+            }
+            return best;
+        }
+
+        // Whether points across a cap (about its centre, `half` their extents) lie around an
+        // ellipse: none further out than a hexagon's corners, with no gap wider than its sides.
+        // A box's corners are 1.41 half extents out. grow: from the extents to the ellipse's
+        // through the corners.
+        private static bool IsRound(List<Vector2> points, Vector2 half, out float grow)
+        {
+            grow = 1f;
+            if (half.x <= 1e-4f || half.y <= 1e-4f)
+                return false;
+            var angles = new List<float>();
+            float sum = 0;
+            foreach (var p in points)
+            {
+                var q = new Vector2(p.x / half.x, p.y / half.y);
+                float reach = q.magnitude;
+                if (reach > 1.2f)
+                    return false;
+                if (reach < 0.85f)
+                    continue; // inside the rim: a cap's centre, an inner ring
+                angles.Add(Mathf.Atan2(q.y, q.x) * Mathf.Rad2Deg);
+                sum += reach;
+            }
+            if (angles.Count < 6)
+                return false;
+            angles.Sort();
+            float gap = angles[0] + 360f - angles[angles.Count - 1];
+            for (int i = 1; i < angles.Count; i++)
+                gap = Mathf.Max(gap, angles[i] - angles[i - 1]);
+            if (gap > 70f)
+                return false;
+            grow = sum / angles.Count;
+            return true;
+        }
+
+        // Round at both ends, or at one with the other a point (a cone's apex); the extents are
+        // then the circles' own.
+        private static bool RoundCaps(List<Vector2> nearPoints, ref Vector2 nearHalf, List<Vector2> farPoints, ref Vector2 farHalf)
+        {
+            bool nearRound = IsRound(nearPoints, nearHalf, out float nearGrow), farRound = IsRound(farPoints, farHalf, out float farGrow);
+            bool nearPoint = Mathf.Max(nearHalf.x, nearHalf.y) < 0.02f * Mathf.Min(farHalf.x, farHalf.y);
+            bool farPoint = Mathf.Max(farHalf.x, farHalf.y) < 0.02f * Mathf.Min(nearHalf.x, nearHalf.y);
+            if (!(nearRound && farRound || nearRound && farPoint || farRound && nearPoint))
+                return false;
+            nearHalf *= nearGrow;
+            farHalf *= farGrow;
+            return true;
         }
 
         // The caps' half extents. A sheet (a cap flat across one side) is as deep as it is wide:
@@ -394,8 +519,36 @@ namespace UnityRemix
             fit.farV = Mathf.Max(farHalf.y, nearHalf.y * 0.01f, 1e-4f);
         }
 
-        // Fading along its length: FitByFade. Else along the longest side of the mesh's bounds, the
-        // vertices within a tenth of each end its caps.
+        // The mesh axis a cylinder or cone is round about, else -1: a short one's longest side lies
+        // across it.
+        private static int RoundAxis(Vector3[] vertices, Vector3 min, Vector3 size)
+        {
+            for (int a = 0; a < 3; a++)
+            {
+                if (size[a] <= 1e-4f)
+                    continue;
+                int b = (a + 1) % 3, c = (a + 2) % 3;
+                var points = new[] { new List<Vector2>(), new List<Vector2>() };
+                var half = new[] { Vector2.zero, Vector2.zero };
+                var centre = new Vector2(min[b] + size[b] * 0.5f, min[c] + size[c] * 0.5f);
+                foreach (var p in vertices)
+                {
+                    float t = (p[a] - min[a]) / size[a];
+                    int e = t <= 0.1f ? 0 : t >= 0.9f ? 1 : -1;
+                    if (e < 0)
+                        continue;
+                    var point = new Vector2(p[b], p[c]) - centre;
+                    points[e].Add(point);
+                    half[e] = Vector2.Max(half[e], new Vector2(Mathf.Abs(point.x), Mathf.Abs(point.y)));
+                }
+                if (RoundCaps(points[0], ref half[0], points[1], ref half[1]))
+                    return a;
+            }
+            return -1;
+        }
+
+        // Fading along its length: FitByFade. Else along the axis it is round about, else the
+        // longest side of the mesh's bounds, the vertices within a tenth of each end its caps.
         private static Fit FitShaft(Vector3[] vertices, Color32[] colors)
         {
             if (vertices == null || vertices.Length < 4)
@@ -409,7 +562,7 @@ namespace UnityRemix
                     lo = Mathf.Min(lo, shade);
                     hi = Mathf.Max(hi, shade);
                 }
-                if (hi - lo > 0.25f)
+                if (hi - lo > 0.25f * hi && hi > 0.02f)
                 {
                     var faded = FitByFade(vertices, colors, (lo + hi) * 0.5f);
                     if (faded != null)
@@ -423,7 +576,9 @@ namespace UnityRemix
                 max = Vector3.Max(max, p);
             }
             Vector3 size = max - min;
-            int a = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+            int a = RoundAxis(vertices, min, size);
+            if (a < 0)
+                a = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
             int b = (a + 1) % 3, c = (a + 2) % 3;
             float span = size[a];
             if (span <= 1e-4f)
@@ -466,7 +621,17 @@ namespace UnityRemix
             fit.u[b] = 1;
             fit.v = Vector3.zero;
             fit.v[c] = 1;
-            SetCaps(fit, (ends[near].max - ends[near].min) * 0.5f, (ends[far].max - ends[far].min) * 0.5f);
+            Vector2 nearHalf = (ends[near].max - ends[near].min) * 0.5f, farHalf = (ends[far].max - ends[far].min) * 0.5f;
+            var points = new[] { new List<Vector2>(), new List<Vector2>() };
+            foreach (var p in vertices)
+            {
+                float t = (p[a] - min[a]) / span;
+                int e = t <= 0.1f ? 0 : t >= 0.9f ? 1 : -1;
+                if (e >= 0)
+                    points[e].Add(new Vector2(p[b], p[c]) - (ends[e].min + ends[e].max) * 0.5f);
+            }
+            fit.round = RoundCaps(points[near], ref nearHalf, points[far], ref farHalf);
+            SetCaps(fit, nearHalf, farHalf);
             fit.nearBright = ends[near].bright;
             fit.farBright = ends[far].bright;
             return fit;

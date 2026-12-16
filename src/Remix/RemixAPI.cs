@@ -718,6 +718,8 @@ namespace UnityRemix
         public const uint REMIXAPI_VOLUME_SHAFT_ELLIPSE_EXT = 1;
         /// <summary>What stands in the shaft shadows it, down its length from its near cap.</summary>
         public const uint REMIXAPI_VOLUME_SHAFT_SHADOWED_EXT = 1;
+        /// <summary>Glows at its sides, fading inward to nothing over softness of its half width.</summary>
+        public const uint REMIXAPI_VOLUME_SHAFT_HOLLOW_EXT = 2;
 
         /// <summary>
         /// A tapered box (or the cone inscribed in it) from a near cap at origin (half extents halfU,
@@ -738,7 +740,7 @@ namespace UnityRemix
             public float farFade;
             public float softness;
             public uint shape;
-            public uint flags; // REMIXAPI_VOLUME_SHAFT_SHADOWED_EXT
+            public uint flags; // REMIXAPI_VOLUME_SHAFT_SHADOWED_EXT, _HOLLOW_EXT
         }
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
