@@ -183,7 +183,9 @@ namespace UnityRemix.Games.Ultrakill
 
         // ULTRAKILL/Master's unlit see-through FRESNEL variant (soul orbs and other bonus
         // crystals): texture x _Color plus _FresnelColor towards the rim, more opaque there. It
-        // passes through as the game draws it; path-traced, it was a dim grey lit sheet.
+        // passes through as the game draws it; path-traced, it was a dim grey lit sheet. 5-3's
+        // hologram Gabriel (GabrieHologram, skinned, additive) is path-traced as an additive glow:
+        // the pass-through draws no skinned meshes, and his look hardly needs it.
         // A soul orb's glow: a camera-facing quad beside it in Sprites/Default, drawn just before
         // it (queue 2999, no depth). Path-traced it covered the orb (the replay depth-tests against
         // it) and blended unlike the game; it passes through with the orb.
@@ -207,7 +209,8 @@ namespace UnityRemix.Games.Ultrakill
 
         private static bool IsFresnelGlass(Material material) =>
             material != null && material.shader != null && material.shader.name == "ULTRAKILL/Master" &&
-            material.IsKeywordEnabled("FRESNEL") && material.IsKeywordEnabled("TRANSPARENCY");
+            material.IsKeywordEnabled("FRESNEL") && material.IsKeywordEnabled("TRANSPARENCY") &&
+            !material.name.StartsWith("GabrieHologram", StringComparison.Ordinal);
 
         // ULTRAKILL/HeatWave: heat haze, the view behind it bent by scrolling noise. Its pass 0
         // is a GrabPass (_GrabTexture), pass 1 the distortion, which the replay draws over the
