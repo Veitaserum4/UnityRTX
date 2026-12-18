@@ -133,6 +133,13 @@ namespace UnityRemix
                     float transB = IsFinite(matData.transmittanceColor.b) ? Mathf.Clamp01(matData.transmittanceColor.b) : 1f;
                     float ior = IsFinite(matData.refractiveIndex) && matData.refractiveIndex >= 1f ? matData.refractiveIndex : 1.5f;
                     float dist = IsFinite(matData.transmittanceDistance) && matData.transmittanceDistance >= 0f ? matData.transmittanceDistance : 0f;
+                    // Glass: a measured sheet, measured at its own thickness. Its texture's colour
+                    // passes once and its alpha is no coverage: it refracts and reflects by its
+                    // index. Measured at no distance it is the tinted sheet of before instead,
+                    // covered by its texture's alpha (ULTRAKILL's GlassFacete2: 60% lit facets).
+                    const float glassThickness = 0.005f;
+                    if (matData.translucentKind == TranslucentKind.Glass && dist <= 0f)
+                        dist = glassThickness;
 
                     transExt = new RemixAPI.remixapi_MaterialInfoTranslucentEXT_Raw
                     {
@@ -148,7 +155,7 @@ namespace UnityRemix
                         },
                         transmittanceMeasurementDistance = dist,
                         thinWallThickness_hasvalue = matData.translucentKind == TranslucentKind.Glass ? 1 : 0,
-                        thinWallThickness_value = matData.translucentKind == TranslucentKind.Glass ? 0.005f : 0.0f,
+                        thinWallThickness_value = matData.translucentKind == TranslucentKind.Glass ? glassThickness : 0.0f,
                         useDiffuseLayer = 0
                     };
                     extHandle = GCHandle.Alloc(transExt, GCHandleType.Pinned);

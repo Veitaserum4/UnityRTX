@@ -410,12 +410,19 @@ namespace UnityRemix.Games.Ultrakill
                    name.IndexOf("LightLighter", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    name.IndexOf("LightShaft", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    name.IndexOf("SearchLight", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.StartsWith("FraudOutdoorsSunFog", StringComparison.OrdinalIgnoreCase) ||
                    (name.StartsWith("glow sunlight", StringComparison.OrdinalIgnoreCase) && !renderer.isPartOfStaticBatch);
         }
 
         // ULTRAKILL/Master marks what it blends with TRANSPARENCY; without it the surface is
         // drawn solid, whatever its name (M_WaterCooler, WaterTank, WaterControl1). Fraud's
         // water cooler jug blends but is plastic; only M_WaterCooler_Water is its water.
+        // Glass is drawn blended (TRANSPARENCY) too: what ULTRAKILL/Master draws solid never is.
+        // 8-2's OfficeProps and OfficeFurniture atlases, GlassFake lamp shades, M_DetailWindows
+        // and the drones were made glass by a name of theirs or of one of their objects.
+        public override bool IsNeverGlass(Material material) =>
+            material.shader != null && material.shader.name == "ULTRAKILL/Master" && !material.IsKeywordEnabled("TRANSPARENCY");
+
         public override bool IsNeverLiquid(Material material) =>
             material.shader != null && material.shader.name == "ULTRAKILL/Master" &&
             (!material.IsKeywordEnabled("TRANSPARENCY") || material.name.IndexOf("_Jug", StringComparison.OrdinalIgnoreCase) >= 0);

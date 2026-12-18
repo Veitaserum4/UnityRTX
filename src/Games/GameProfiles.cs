@@ -310,6 +310,13 @@ namespace UnityRemix.Games
             return unlit;
         }
 
+        public static bool IsNeverGlass(Material material)
+        {
+            bool never = false;
+            Run(nameof(IsNeverGlass), p => never = p.IsNeverGlass(material));
+            return never;
+        }
+
         public static bool IsNeverLiquid(Material material)
         {
             bool never = false;

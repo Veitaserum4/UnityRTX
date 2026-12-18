@@ -228,7 +228,8 @@ namespace UnityRemix
 
             bool enableWater = (waterManager == null || waterManager.ConfigEnableWater.Value) &&
                                !(material != null && Games.GameProfiles.IsNeverLiquid(material));
-            bool enableGlass = waterManager == null || waterManager.ConfigEnableGlass.Value;
+            bool enableGlass = (waterManager == null || waterManager.ConfigEnableGlass.Value) &&
+                               !(material != null && Games.GameProfiles.IsNeverGlass(material));
 
             // 1. Water & Fluid Body Detection (Translucent Body with refraction, TIR, Snell's window, and volumetric depth fog)
             if (enableWater)

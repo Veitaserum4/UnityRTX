@@ -267,6 +267,10 @@ namespace UnityRemix.Games
         // cooler, a water tank): it skips water detection; glass detection still applies.
         public virtual bool IsNeverLiquid(Material material) => false;
 
+        // A material that is never glass, though its name or one of its objects' reads like it
+        // (a solid lamp shade, a prop atlas one of whose props is a bottle): it skips glass detection.
+        public virtual bool IsNeverGlass(Material material) => false;
+
         // An emissive material of the level's far backdrop (a skyline's lit windows): it glows
         // as converted but is no light of the scene. Converted to lights, its many triangles
         // take the light sampler's samples from the lights that reach the play space. Asked
