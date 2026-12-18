@@ -396,8 +396,10 @@ namespace UnityRemix.Games.Ultrakill
 
         // ULTRAKILL's light shafts: the LightPillar materials (under windows and lamps, Greed's
         // skylights, 5-2's lighthouse), LightLighter(er) (7-2's windows), LightShaft (7-S) and
-        // Minos's searchlights, additive meshes fading along their length. The museum's sunbeams
-        // share "glow sunlight" with its roof's glass panes, which are static batched; the beams are not.
+        // Minos's searchlights, additive meshes fading along their length, and FraudOutdoorsSunFog
+        // (4-4's window hallway rays, 0-E's hot-only shafts; 8-1's MoonFog quads are flat sheets).
+        // The museum's sunbeams share "glow sunlight" with its roof's glass panes, which are static
+        // batched; the beams are not.
         public override bool IsLightShaft(Renderer renderer)
         {
             var material = renderer.sharedMaterial;

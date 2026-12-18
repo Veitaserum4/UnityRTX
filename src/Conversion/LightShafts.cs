@@ -32,6 +32,8 @@ namespace UnityRemix
             public float nearU, nearV, farU, farV, nearBright, farBright;
             public bool round; // both caps round (or one a point): a cone or cylinder
             public float hollow; // over 0: glows at its wall, fading inward over this part of its radius
+            public float endDepth; // FitByFade: how deep its ends reach along it, in parts of its length
+            public float layers = 1; // sheets of the mesh a line through it crosses, against the fitted shape's
             public string source;
             public LightShaftPrism prism; // what it was fitted from, if one: the planes of its ends
             public Fit reversed; // a prism whose ends are alike, from its far one
@@ -102,6 +104,7 @@ namespace UnityRemix
                                  $"{fit.source}{(world ? " (world space)" : "")}, length {fit.axis.magnitude:F2}, near {fit.nearU:F2}x{fit.nearV:F2}, " +
                                  $"far {fit.farU:F2}x{fit.farV:F2}, brightness {fit.nearBright:F2} to {fit.farBright:F2}" +
                                  (fit.round ? ", round" : "") + (fit.prism != null ? ", its ends cut as the mesh's" : "") +
+                                 (fit.layers > 1 ? $", {fit.layers:F1} sheets deep" : "") +
                                  (fit.hollow > 0 ? $", hollow over {fit.hollow:F2} of its radius: the game's strength" :
                                   IsBeam(fit) ? ", a beam: the game's strength" : ""));
                 }
@@ -176,7 +179,7 @@ namespace UnityRemix
             // game's strength. Boosted like a window's shaft, it reads as a solid slab against the
             // dark it usually crosses; the strength is for room-sized shafts.
             float strength = IsBeam(fit) ? 1f : Brightness.Value;
-            float scale = faces * fit.nearBright / Mathf.Max(thickness, 1e-3f) / (1f - 0.5f * softness) * strength;
+            float scale = faces * fit.nearBright * fit.layers / Mathf.Max(thickness, 1e-3f) / (1f - 0.5f * softness) * strength;
             // A hollow tube is drawn as rings across it, seen looking down it: one ring's glow over
             // its length, at the game's strength (the rings of a pipe's segments add up along it).
             if (fit.hollow > 0)
@@ -335,10 +338,43 @@ namespace UnityRemix
                 if (prism != null && prism.alike)
                     fit.reversed = ToFit(prism.Reversed());
                 if (fit != null)
+                {
+                    fit.layers = Layers(fit, vertices, triangles);
+                    if (fit.reversed != null)
+                        fit.reversed.layers = fit.layers;
                     fit.source = $"mesh '{mesh.name}'{(subMesh >= 0 ? $" submesh {subMesh}" : "")}{(gpuIndices != null ? " (read from the GPU)" : "")}, {vertices.Length} vertices";
+                }
             }
             fits[id] = fit;
             return fit;
+        }
+
+        // A mesh of several sheets in one shape (4-4's window rays, 4-S's slats), whose glow the
+        // game adds up through each: a line through it crosses its area over the shape's as many,
+        // on average, as it crosses the shape's own sides. Under twice: one sheet's (an open end,
+        // corners past the mesh), as fitted.
+        private static float Layers(Fit fit, Vector3[] vertices, int[] triangles)
+        {
+            if (fit.hollow > 0 || triangles == null)
+                return 1f;
+            // A face drawn from both sides is one.
+            var seen = new HashSet<(Vector3Int, Vector3Int, Vector3Int)>();
+            float size = Mathf.Max(fit.axis.magnitude, 1e-3f) * 1e-3f, area = 0;
+            Vector3Int Key(Vector3 p) => Vector3Int.RoundToInt(p / size);
+            for (int i = 0; i + 2 < triangles.Length; i += 3)
+            {
+                Vector3 a = vertices[triangles[i]], b = vertices[triangles[i + 1]], c = vertices[triangles[i + 2]];
+                var keys = new[] { Key(a), Key(b), Key(c) };
+                Array.Sort(keys, (x, y) => x.x != y.x ? x.x.CompareTo(y.x) : x.y != y.y ? x.y.CompareTo(y.y) : x.z.CompareTo(y.z));
+                if (seen.Add((keys[0], keys[1], keys[2])))
+                    area += Vector3.Cross(b - a, c - a).magnitude * 0.5f;
+            }
+            float length = fit.axis.magnitude;
+            float shape = fit.round
+                ? Mathf.PI * (length * (fit.nearU + fit.nearV + fit.farU + fit.farV) * 0.5f + fit.nearU * fit.nearV + fit.farU * fit.farV)
+                : 2f * length * (fit.nearU + fit.nearV + fit.farU + fit.farV) + 4f * (fit.nearU * fit.nearV + fit.farU * fit.farV);
+            float layers = shape > 0 ? area / shape : 1f;
+            return layers >= 2f ? layers : 1f;
         }
 
         // A non-readable mesh's vertex colours from its GPU vertex buffer (8-bit or float RGBA),
@@ -419,7 +455,7 @@ namespace UnityRemix
             float nearU = 0, nearV = 0, farU = 0, farV = 0;
             // How far each end reaches along the axis past its centre: a window's shaft starts on the
             // window's plane and ends on the floor's, neither square to it.
-            float back = 0, ahead = 0;
+            float back = 0, ahead = 0, nearDeep = 0, farBack = 0;
             var nearPoints = new List<Vector2>(brightCount);
             var farPoints = new List<Vector2>(darkCount);
             for (int i = 0; i < vertices.Length; i++)
@@ -434,12 +470,14 @@ namespace UnityRemix
                     nearU = Mathf.Max(nearU, x);
                     nearV = Mathf.Max(nearV, y);
                     back = Mathf.Max(back, -Vector3.Dot(d, along));
+                    nearDeep = Mathf.Max(nearDeep, Vector3.Dot(d, along));
                 }
                 else
                 {
                     farU = Mathf.Max(farU, x);
                     farV = Mathf.Max(farV, y);
                     ahead = Mathf.Max(ahead, Vector3.Dot(d, along));
+                    farBack = Mathf.Max(farBack, -Vector3.Dot(d, along));
                 }
             }
             // The caps are square to the axis, so they are moved out to the furthest corner of each
@@ -453,7 +491,8 @@ namespace UnityRemix
             bool round = RoundCaps(nearPoints, ref nearHalf, farPoints, ref farHalf);
             Vector2 start = Half(nearHalf, farHalf, -back / length), end = Half(nearHalf, farHalf, 1f + ahead / length);
             var fit = new Fit { origin = near - along * back, axis = axis + along * (back + ahead), u = u, v = v,
-                                nearBright = brightSum / brightCount, farBright = darkSum / darkCount, round = round };
+                                nearBright = brightSum / brightCount, farBright = darkSum / darkCount, round = round,
+                                endDepth = (back + nearDeep + ahead + farBack) / length };
             SetCaps(fit, start, end);
             return fit;
         }
@@ -621,7 +660,22 @@ namespace UnityRemix
                 }
                 if (hi - lo > 0.25f * hi && hi > 0.02f)
                 {
-                    var faded = FitByFade(vertices, colors, (lo + hi) * 0.5f);
+                    float half = (lo + hi) * 0.5f, lit = lo + 0.1f * (hi - lo);
+                    var faded = FitByFade(vertices, colors, half);
+                    // Some of the bright end dimmer than the rest: 4-4's window rays alternate, 8-2's
+                    // lamp discs are dimmer at their rim. Split at half, those count as the dark end,
+                    // which then reaches back along the shaft. Lit against unlit instead, where that
+                    // gives two ends flatter along it (a fade along the shaft keeps the half split).
+                    bool between = false;
+                    foreach (var colour in colors)
+                    {
+                        float shade = VertexBrightness(colour);
+                        between |= shade >= lit && shade < half;
+                    }
+                    var whole = between ? FitByFade(vertices, colors, lit) : null;
+                    if (whole != null && whole.hollow <= 0 &&
+                        (faded == null || faded.hollow <= 0 && whole.endDepth < 0.5f * faded.endDepth))
+                        faded = whole;
                     if (faded != null)
                         return faded;
                 }
