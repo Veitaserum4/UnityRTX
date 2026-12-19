@@ -33,6 +33,7 @@ namespace UnityRemix.Games.Ultrakill
             UltrakillSpawnPatch.Apply(harmony, Logger);
             UltrakillOilStains.Apply(harmony, Logger);
             UltrakillStaticOptimizer.Apply(harmony, Logger);
+            UltrakillSandboxSky.Apply(harmony, Logger);
         }
 
         public override bool GetOriginalGeometry(Renderer renderer, out Mesh mesh, out Material[] materials) =>
@@ -76,14 +77,47 @@ namespace UnityRemix.Games.Ultrakill
             oilStains.Reset();
             lightning.Reset();
             limboWallsFrame = -100000; // rescan the Limbo walls
-            inMuseum = CurrentLevel() == "CreditsMuseum2";
+            string level = CurrentLevel();
+            inMuseum = level == "CreditsMuseum2";
+            inSandbox = level == "uk_construct";
+            sandboxSky.Reset();
         }
 
-        // NUMOS's sky over the developer museum, whose gardens are open to it.
+        // NUMOS's sky over the developer museum, whose gardens are open to it, and the sandbox,
+        // which follows its Time of Day panel (UltrakillSandboxSky).
         public static BepInEx.Configuration.ConfigEntry<bool> MuseumSky;
-        private bool inMuseum;
+        private bool inMuseum, inSandbox;
+        private UltrakillSandboxSky sandboxSkyInstance;
+        private UltrakillSandboxSky sandboxSky => sandboxSkyInstance ?? (sandboxSkyInstance = new UltrakillSandboxSky(Logger));
 
-        public override bool? ShowsNumosSky() => MuseumSky != null && MuseumSky.Value ? inMuseum : (bool?)null;
+        private bool SkyShown => MuseumSky != null && MuseumSky.Value;
+
+        public override bool? ShowsNumosSky() => SkyShown ? inMuseum || inSandbox : (bool?)null;
+
+        public override bool GetSkyTime(out float hours, out float dayLengthMinutes)
+        {
+            dayLengthMinutes = 0f; // the sandbox's clock stands
+            hours = 0f;
+            return SkyShown && inSandbox && sandboxSky.GetTime(out hours);
+        }
+
+        public override bool GetSkyLights(out Vector3 toSun, out Vector3 toMoon)
+        {
+            toSun = toMoon = Vector3.zero;
+            return SkyShown && inSandbox && sandboxSky.GetLights(out toSun, out toMoon);
+        }
+
+        public override bool GetSkyWeather(out string preset, out float precipitation)
+        {
+            precipitation = 0f;
+            preset = null;
+            return SkyShown && inSandbox && sandboxSky.GetWeather(out preset);
+        }
+
+        public override IList<KeyValuePair<string, float>> GetSkyWeatherFields() =>
+            SkyShown && inSandbox ? sandboxSky.GetFields() : null;
+
+        public override IList<SkySetting> GetSkySettings() => SkyShown && inSandbox ? sandboxSky.GetSettings() : null;
 
         // The level's name: its Unity scene is named by a hash. The game sets it before the scene loads.
         private static string CurrentLevel() =>
@@ -290,10 +324,11 @@ namespace UnityRemix.Games.Ultrakill
             if (MuseumSky != null)
             {
                 bool sky = MuseumSky.Value;
-                if (RemixImGui.Checkbox("NUMOS sky in the museum", ref sky))
+                if (RemixImGui.Checkbox("NUMOS sky in the museum and sandbox", ref sky))
                     MuseumSky.Value = sky;
                 if (RemixImGui.IsItemHovered())
-                    RemixImGui.SetTooltip("OpenRemix's sky (its Sky tab) goes on when the developer museum loads and off in every other level. " +
+                    RemixImGui.SetTooltip("OpenRemix's sky (its Sky tab) goes on when the developer museum or the sandbox loads and off in " +
+                                          "every other level. In the sandbox it follows the Time of Day panel. " +
                                           "Off: the sky is left as OpenRemix's settings have it.");
             }
 

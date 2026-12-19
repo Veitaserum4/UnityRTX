@@ -132,6 +132,20 @@ namespace UnityRemix.Games
             return found && !string.IsNullOrEmpty(w);
         }
 
+        public static System.Collections.Generic.IList<System.Collections.Generic.KeyValuePair<string, float>> GetSkyWeatherFields()
+        {
+            System.Collections.Generic.IList<System.Collections.Generic.KeyValuePair<string, float>> fields = null;
+            Run(nameof(GetSkyWeatherFields), p => { if (fields == null || fields.Count == 0) fields = p.GetSkyWeatherFields(); });
+            return fields != null && fields.Count > 0 ? fields : null;
+        }
+
+        public static System.Collections.Generic.IList<SkySetting> GetSkySettings()
+        {
+            System.Collections.Generic.IList<SkySetting> settings = null;
+            Run(nameof(GetSkySettings), p => { if (settings == null) settings = p.GetSkySettings(); });
+            return settings;
+        }
+
         public static bool? ShowsNumosSky()
         {
             bool? shows = null;

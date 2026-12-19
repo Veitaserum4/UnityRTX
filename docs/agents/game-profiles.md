@@ -58,7 +58,7 @@ and which thread calls it. In groups:
 | The game's own shaders over the frame | `GetPassThroughRenderers`, `UsesShaderPassThrough`, `PassThroughFrameTexture`, `PassThroughShaderPass`, `PassThroughScreenEffect`, `PassThroughScreenResolution`, `ViewChromaticAberration` | Limbo walls, Greed's heat haze, the death screen and graphics-menu effects. See [shader-pass-through.md](shader-pass-through.md) |
 | Camera inside a fluid | `GetCameraSubmerged` | the game's own in-water state and its water/blood tint |
 | Fog the game changes per camera | `WorldFogDensity` | (ATLYSS: its sky camera's `CameraFogDensity` swaps `RenderSettings.fogDensity` while rendering) |
-| OpenRemix's own sky, per level | `ShowsNumosSky` | on in the developer museum, off elsewhere |
+| OpenRemix's own sky, per level, and its time, sun, moon and weather | `ShowsNumosSky`, `GetSkyTime`, `GetSkyLights`, `GetSkyWeather`, `GetSkyWeatherFields` | on in the developer museum and the sandbox, off elsewhere; the sandbox's Time of Day panel (night, dusk, fog, Lust's and Greed's tinted air) |
 | Remix menu interplay | `OnRemixMenu` | release and restore the cursor lock |
 | Options | `DrawSettings` | the profile's section of the Plugin tab |
 

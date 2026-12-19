@@ -6,6 +6,19 @@ using UnityEngine;
 
 namespace UnityRemix.Games
 {
+    /// <summary>An OpenRemix setting a profile's sky sets for a while (GameProfile.GetSkySettings).</summary>
+    public readonly struct SkySetting
+    {
+        public readonly string Key, Value, Fallback;
+
+        public SkySetting(string key, string value, string fallback)
+        {
+            Key = key;
+            Value = value;
+            Fallback = fallback;
+        }
+    }
+
     /// <summary>
     /// One game's patches: everything the bridge does only for that game. GameProfiles
     /// picks the profile whose executable is running; the generic bridge calls the hooks
@@ -138,6 +151,19 @@ namespace UnityRemix.Games
             precipitation = 0f;
             return false;
         }
+
+        // NUMOS weather fields over GetSkyWeather's preset (or over the profile's weather without
+        // one): their names as rtx.atmosphere.* without the prefix (airTintR, fogVisibilityMeters;
+        // NUMOS's weather.h). Sent again when the list changes. Main thread, each frame: return a
+        // kept list. Null or empty: none.
+        public virtual IList<KeyValuePair<string, float>> GetSkyWeatherFields() => null;
+
+        // OpenRemix settings the sky wants over the saved profile where the player is
+        // (SetConfigVariable keys that are not weather, such as rtx.atmosphere.cloudColor), each
+        // with the value to go back to when the saved profile has none. Set when the list
+        // changes; a key that leaves it goes back to the saved profile's value. Main thread, each
+        // frame: return a kept list (compared by reference). Null: none.
+        public virtual IList<SkySetting> GetSkySettings() => null;
 
         // Whether OpenRemix's NUMOS sky stands in for the game's where the player is
         // (rtx.native.sky.enabled, set when this changes and never saved). Main thread, each

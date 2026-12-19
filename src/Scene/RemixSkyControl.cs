@@ -8,7 +8,7 @@ namespace UnityRemix
     /// <summary>
     /// The game's time of day and weather, handed to OpenRemix's NUMOS sky
     /// (remix_sky_ext.h, looked up by name) when the game's profile reports them
-    /// (GameProfile.GetSkyTime / GetSkyWeather). NUMOS runs the clock itself from the day's
+    /// (GameProfile.GetSkyTime / GetSkyLights / GetSkyWeather / GetSkyWeatherFields). NUMOS runs the clock itself from the day's
     /// length; the time is sent again only when the game's drifts from it or jumps. The sky
     /// shows only with OpenRemix's sky on (rtx.native.sky.enabled); its sun is then the scene's.
     /// </summary>
@@ -43,6 +43,9 @@ namespace UnityRemix
         private delegate RemixAPI.remixapi_ErrorCode SetSkyWeatherPresetFn([MarshalAs(UnmanagedType.LPStr)] string preset,
                                                                           float transitionSeconds, float precipitation);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate RemixAPI.remixapi_ErrorCode SetSkyWeatherFieldFn([MarshalAs(UnmanagedType.LPStr)] string field,
+                                                                         float value, float transitionSeconds);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate RemixAPI.remixapi_ErrorCode ClearSkyWeatherFn(float transitionSeconds);
 
         private const float WeatherTransitionSeconds = 8f;
@@ -59,6 +62,8 @@ namespace UnityRemix
         private ClearSkyWeatherFn clearWeather;
         // Optional: an OpenRemix without it keeps the clock's sun and Earth's Moon.
         private SetSkyLightsFn setLights;
+        // Optional: an OpenRemix without it takes the preset alone.
+        private SetSkyWeatherFieldFn setField;
         private bool resolved, available;
 
         private bool lightsSent;
@@ -69,9 +74,17 @@ namespace UnityRemix
         private bool weatherSent;
         private string sentPreset;
         private float sentPrecipitation;
+        private readonly System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, float>> sentFields =
+            new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, float>>();
 
         private readonly RemixAPI.PFN_remixapi_SetConfigVariable setConfig;
         private bool? shownSent;
+
+        // GetSkySettings: the list last applied, and the keys set with what each goes back to.
+        private System.Collections.Generic.IList<Games.SkySetting> settingsSeen;
+        private readonly System.Collections.Generic.Dictionary<string, Games.SkySetting> settingsSet =
+            new System.Collections.Generic.Dictionary<string, Games.SkySetting>();
+        private Vector3 loggedSun, loggedMoon;
 
         public RemixSkyControl(ManualLogSource logger, object apiLock, IntPtr setConfigVariable)
         {
@@ -103,6 +116,9 @@ namespace UnityRemix
                 setLights = Marshal.GetDelegateForFunctionPointer<SetSkyLightsFn>(l);
             else
                 logger.LogInfo("[Sky] OpenRemix has no remixapi_SetSkyLightsEXT: the sun and moon follow its clock");
+            IntPtr f = RemixAPI.GetRemixProcAddress("remixapi_SetSkyWeatherFieldEXT");
+            if (f != IntPtr.Zero)
+                setField = Marshal.GetDelegateForFunctionPointer<SetSkyWeatherFieldFn>(f);
             return true;
         }
 
@@ -124,14 +140,92 @@ namespace UnityRemix
             shownSent = shown;
         }
 
+        // The profile's sky settings over the saved profile, sent when its list changes; a key
+        // that leaves it goes back to the saved profile's value (else the profile's fallback).
+        private void UpdateSettings()
+        {
+            var wanted = Games.GameProfiles.GetSkySettings();
+            if (ReferenceEquals(wanted, settingsSeen) || setConfig == null)
+                return;
+            settingsSeen = wanted;
+            var leaving = new System.Collections.Generic.List<string>();
+            foreach (var key in settingsSet.Keys)
+            {
+                bool kept = false;
+                if (wanted != null)
+                    foreach (var s in wanted)
+                        kept |= s.Key == key;
+                if (!kept)
+                    leaving.Add(key);
+            }
+            foreach (var key in leaving)
+            {
+                string value = SavedProfileValue(key) ?? settingsSet[key].Fallback;
+                Send(key, value);
+                settingsSet.Remove(key);
+            }
+            if (wanted != null)
+                foreach (var s in wanted)
+                    if (!settingsSet.TryGetValue(s.Key, out var set) || set.Value != s.Value)
+                    {
+                        Send(s.Key, s.Value);
+                        settingsSet[s.Key] = s;
+                    }
+        }
+
+        private void Send(string key, string value)
+        {
+            RemixAPI.remixapi_ErrorCode result;
+            lock (apiLock) result = setConfig(key, value);
+            logger.LogInfo($"[Sky] {key} = {value}: {result}");
+        }
+
+        // A key's value in the OpenRemix profile in use (openremix/state.conf's lastProfile, in
+        // openremix/profiles), or null: the runtime has no call to read a setting back.
+        private static string SavedProfileValue(string key)
+        {
+            try
+            {
+                string folder = System.IO.Path.Combine(Environment.CurrentDirectory, "openremix");
+                string profile = "Default";
+                string statePath = System.IO.Path.Combine(folder, "state.conf");
+                if (System.IO.File.Exists(statePath))
+                    foreach (var line in System.IO.File.ReadAllLines(statePath))
+                        if (TryEntry(line, "lastProfile", out string name) && name.Length > 0)
+                            profile = name;
+                string path = System.IO.Path.Combine(folder, "profiles", profile + ".conf");
+                if (System.IO.File.Exists(path))
+                    foreach (var line in System.IO.File.ReadAllLines(path))
+                        if (TryEntry(line, key, out string value))
+                            return value;
+            }
+            catch (Exception)
+            {
+            }
+            return null;
+        }
+
+        private static bool TryEntry(string line, string key, out string value)
+        {
+            value = null;
+            int equals = line.IndexOf('=');
+            if (equals <= 0 || line.TrimStart().StartsWith("#", StringComparison.Ordinal) ||
+                line.Substring(0, equals).Trim() != key)
+                return false;
+            value = line.Substring(equals + 1).Trim();
+            return true;
+        }
+
         // Main thread, each frame once the device is ready.
         public void Update()
         {
             UpdateShown();
+            UpdateSettings();
             bool hasTime = Games.GameProfiles.GetSkyTime(out float hours, out float dayLength);
             bool hasWeather = Games.GameProfiles.GetSkyWeather(out string preset, out float precipitation);
             bool hasLights = Games.GameProfiles.GetSkyLights(out Vector3 toSun, out Vector3 toMoon);
-            if (!hasTime && !hasWeather && !hasLights && !timeSent && !weatherSent && !lightsSent)
+            var fields = Games.GameProfiles.GetSkyWeatherFields();
+            if (!hasTime && !hasWeather && !hasLights && fields == null && !timeSent && !weatherSent && !lightsSent)
                 return;
             if (!Resolve())
                 return;
@@ -167,18 +261,34 @@ namespace UnityRemix
                 }
             }
 
-            if (hasWeather)
+            if (setField == null)
+                fields = null;
+            if (hasWeather || fields != null)
             {
-                float q = Mathf.Round(Mathf.Clamp01(precipitation) * 10f) / 10f;
-                if (!weatherSent || preset != sentPreset || q != sentPrecipitation)
+                // Fields alone: over the profile's weather (an empty preset), its own precipitation.
+                if (!hasWeather)
+                    preset = "";
+                float q = hasWeather ? Mathf.Round(Mathf.Clamp01(precipitation) * 10f) / 10f : -1f;
+                if (!weatherSent || preset != sentPreset || q != sentPrecipitation || !SameFields(fields))
                 {
+                    // A preset clears the fields set before it: they follow it, every time.
                     RemixAPI.remixapi_ErrorCode result;
                     lock (apiLock) result = setWeather(preset, WeatherTransitionSeconds, q);
+                    sentFields.Clear();
+                    if (fields != null)
+                        foreach (var field in fields)
+                        {
+                            RemixAPI.remixapi_ErrorCode fieldResult;
+                            lock (apiLock) fieldResult = setField(field.Key, field.Value, WeatherTransitionSeconds);
+                            if (fieldResult != RemixAPI.remixapi_ErrorCode.REMIXAPI_ERROR_CODE_SUCCESS)
+                                logger.LogWarning($"[Sky] weather field '{field.Key}' = {field.Value}: {fieldResult}");
+                            sentFields.Add(field);
+                        }
                     weatherSent = true;
                     sentPreset = preset;
                     sentPrecipitation = q;
                     if (VerboseLog.On)
-                        logger.LogInfo($"[Sky] weather '{preset}', precipitation {q:0.0}: {result}");
+                        logger.LogInfo($"[Sky] weather '{preset}', precipitation {q:0.0}, {sentFields.Count} fields: {result}");
                 }
             }
             else if (weatherSent)
@@ -186,8 +296,23 @@ namespace UnityRemix
                 lock (apiLock) clearWeather(WeatherTransitionSeconds);
                 weatherSent = false;
                 sentPreset = null;
+                sentFields.Clear();
             }
         }
+
+        private bool SameFields(System.Collections.Generic.IList<System.Collections.Generic.KeyValuePair<string, float>> fields)
+        {
+            int count = fields?.Count ?? 0;
+            if (count != sentFields.Count)
+                return false;
+            for (int i = 0; i < count; i++)
+                if (fields[i].Key != sentFields[i].Key || fields[i].Value != sentFields[i].Value)
+                    return false;
+            return true;
+        }
+
+        private static bool Moved(Vector3 now, Vector3 logged) =>
+            (now == Vector3.zero) != (logged == Vector3.zero) || (now != Vector3.zero && Vector3.Dot(now, logged) < 0.99985f);
 
         private static bool Turned(Vector3 now, Vector3 sent) =>
             (now == Vector3.zero) != (sent == Vector3.zero) || Vector3.Dot(now, sent) < LightTolerance;
@@ -214,9 +339,14 @@ namespace UnityRemix
             {
                 handle.Free();
             }
-            if (!lightsSent || (VerboseLog.On && Time.frameCount % 600 == 0))
+            // Logged when first sent and when either moves more than a degree.
+            if (!lightsSent || Moved(toSun, loggedSun) || Moved(toMoon, loggedMoon))
+            {
+                loggedSun = toSun;
+                loggedMoon = toMoon;
                 logger.LogInfo($"[Sky] sun elevation {Mathf.Asin(Mathf.Clamp(toSun.y, -1f, 1f)) * Mathf.Rad2Deg:0.0}, " +
                                $"moon elevation {Mathf.Asin(Mathf.Clamp(toMoon.y, -1f, 1f)) * Mathf.Rad2Deg:0.0}: {result}");
+            }
             lightsSent = true;
             sentSun = toSun;
             sentMoon = toMoon;
