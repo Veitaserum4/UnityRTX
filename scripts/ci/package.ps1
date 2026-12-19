@@ -126,7 +126,11 @@ $glslang = Join-Path $Work "glslang-$GlslangVersion"
 if (-not (Test-Path $glslang)) {
     Expand-Fresh (Get-Download "https://github.com/KhronosGroup/glslang/releases/download/$GlslangVersion/glslang-$GlslangVersion-windows-x86_64-release.zip" "glslang-$GlslangVersion.zip") $glslang
 }
-$glslangBin = (Get-ChildItem $glslang -Recurse -Filter glslangValidator.exe | Select-Object -First 1).DirectoryName
+# Its releases ship the compiler as glslang.exe alone, the name hostpass11's meson.build asks
+# for (glslangValidator) being the Vulkan SDK's.
+$glslangExe = Get-ChildItem $glslang -Recurse -Filter glslang.exe | Select-Object -First 1
+$glslangBin = $glslangExe.DirectoryName
+Copy-Item $glslangExe.FullName (Join-Path $glslangBin "glslangValidator.exe") -Force
 $env:PATH = "$glslangBin;$env:PATH"
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
