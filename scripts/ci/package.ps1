@@ -135,6 +135,10 @@ $env:PATH = "$glslangBin;$env:PATH"
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
+# Visual Studio's own clang-cl where it has one: its STL refuses an older Clang (a standalone
+# LLVM on PATH, as on GitHub's runners).
+$vsLlvm = Join-Path $vs "VC\Tools\Llvm\x64\bin"
+if (Test-Path (Join-Path $vsLlvm "clang-cl.exe")) { $env:PATH = "$vsLlvm;$env:PATH" }
 $env:CC = "clang-cl"; $env:CXX = "clang-cl"
 $nativeBuild = Join-Path $Work "native"
 if (Test-Path $nativeBuild) { Remove-Item -Recurse -Force $nativeBuild }
