@@ -80,13 +80,14 @@ namespace UnityRemix.Games.Ultrakill
             string level = CurrentLevel();
             inMuseum = level == "CreditsMuseum2";
             inSandbox = level == "uk_construct";
+            inCyberGrind = level == "Endless";
             sandboxSky.Reset();
         }
 
         // NUMOS's sky over the developer museum, whose gardens are open to it, and the sandbox,
         // which follows its Time of Day panel (UltrakillSandboxSky).
         public static BepInEx.Configuration.ConfigEntry<bool> MuseumSky;
-        private bool inMuseum, inSandbox;
+        private bool inMuseum, inSandbox, inCyberGrind;
         private UltrakillSandboxSky sandboxSkyInstance;
         private UltrakillSandboxSky sandboxSky => sandboxSkyInstance ?? (sandboxSkyInstance = new UltrakillSandboxSky(Logger));
 
@@ -132,7 +133,15 @@ namespace UnityRemix.Games.Ultrakill
             material.name.StartsWith("Default-Material", StringComparison.Ordinal) ||
             UltrakillOilStains.IsStainMaterial(material) ||
             IsHeatWave(material) ||
-            (ShaderPassThrough.Installed && IsPassedThroughGlass(material));
+            (ShaderPassThrough.Installed && IsPassedThroughGlass(material)) ||
+            (inCyberGrind && IsCyberGrindLaserGrid(material));
+
+        // The Cyber Grind's out-of-bounds grids (LaserGrid, LaserGrid 2: OutOfBounds/Sprite and a
+        // cube under the arena): additive grids the game shows only near the player
+        // (DISTANCE_FADE), which glowed whole under the arena here. They are lights too
+        // (_UseAlbedoAsEmissive): thousands of triangles for the light tree.
+        private static bool IsCyberGrindLaserGrid(Material material) =>
+            material.name.StartsWith("LaserGrid", StringComparison.Ordinal);
 
         // Limbo's TV-screen walls (LIMBO_WALLS) show _LimboSky in screen space (times their own
         // texture, with glitches): the LimboSkybox camera's view of a miniature scene elsewhere
@@ -482,8 +491,13 @@ namespace UnityRemix.Games.Ultrakill
         // windows across tens of thousands of triangles, far outside the arena. As lights they
         // drew most local light samples (2-2: 67k emitters against a few lamps), leaving the
         // lamps' light noisy and dim.
+        // The Cyber Grind's blocks (psx/vertexlit/cyber, virtualgrid_emit): a glowing grid on
+        // each of the arena's hundreds of blocks, which move between waves. As lights their
+        // triangles went on being added to the light tree's dynamic part as the blocks moved
+        // (280k lights after a few waves, 30 ms of every frame building the tree).
         public override bool IsBackdropEmission(Material material) =>
-            material.name.StartsWith("M_LustCity", StringComparison.Ordinal);
+            material.name.StartsWith("M_LustCity", StringComparison.Ordinal) ||
+            (material.shader != null && material.shader.name == "psx/vertexlit/cyber");
 
         private static Type explosionType;
         private static bool explosionTypeSearched;
