@@ -33,7 +33,7 @@ tab):
 - `UnityRTX-win-x64-…`: BepInEx 5, the plugin, `UnityRTXHostPass.dll` and OpenRemix's runtime (its
   nightly release). Extract it into the game's folder, beside its `.exe`.
 - `UnityRTX-plugin-…`: the plugin alone, for updating an install. `netstandard2.1/` is for Unity
-  2021.2 and newer, `net472/` for older games (DUSK).
+  2022.3 and newer, `net472/` for Unity 2020.3 to 2021.1.
 
 `scripts/ci/package.ps1` makes the same package locally. To install by hand:
 

@@ -3,11 +3,11 @@
 #   <Output>\UnityRTX-win-x64\     extract into a Unity game's folder: the whole install
 #     winhttp.dll, doorstop_config.ini, BepInEx\core\     BepInEx 5
 #     BepInEx\plugins\UnityRTX\
-#       UnityRemix.dll             the plugin, netstandard 2.1 (Unity 2021.2 and newer)
+#       UnityRemix.dll             the plugin, netstandard 2.1 (Unity 2022.3 and newer)
 #       UnityRTXHostPass.dll       its D3D11 shader pass-through
 #       openremix\                 OpenRemix's runtime, from its published nightly zip
 #   <Output>\UnityRTX-plugin\      the plugin alone, for updates and older games:
-#     netstandard2.1\, net472\     UnityRemix.dll for Unity 2021.2+ / older (DUSK's 2018)
+#     netstandard2.1\, net472\     UnityRemix.dll for Unity 2022.3+ / 2020.3 to 2021.1
 #     UnityRTXHostPass.dll
 #
 # The game's own references are stood in for by BepInEx's release (BepInEx, Harmony), BepInEx's
@@ -35,10 +35,12 @@ $Output = [IO.Path]::GetFullPath($Output)
 $Work = [IO.Path]::GetFullPath($Work)
 
 # One framework per supported Unity range, with the oldest Unity of that range and the lib\
-# folder of UnityEngine.Modules its references come from.
+# folder of UnityEngine.Modules its references come from. The code compiles against no older
+# Unity than these: netstandard 2.1 names 2022.2 APIs (Risk of Rain 2's 2021.3 lacks them),
+# net472 2020.3 ones (DUSK's 2018.2 lacks them).
 $frameworks = @(
-    @{ Name = "netstandard2.1"; Unity = "2021.3.45"; Lib = "netstandard2.0" },  # Risk of Rain 2's
-    @{ Name = "net472";         Unity = "2018.2.8";  Lib = "net45" }            # DUSK's
+    @{ Name = "netstandard2.1"; Unity = "2022.3.29"; Lib = "netstandard2.0" },  # ULTRAKILL's
+    @{ Name = "net472";         Unity = "2020.3.48"; Lib = "net45" }
 )
 $unityModules = @("UnityEngine", "UnityEngine.CoreModule", "UnityEngine.UIModule", "UnityEngine.AnimationModule",
                   "UnityEngine.ParticleSystemModule", "UnityEngine.TerrainModule")
@@ -88,9 +90,11 @@ foreach ($fw in $frameworks) {
     foreach ($module in $unityModules) { Copy-Item (Join-Path $package "lib\$($fw.Lib)\$module.dll") $refs -Force }
     Copy-Item (Join-Path $root "ci\refs\$($fw.Name)\UnityEngine.UI.dll") $refs -Force
 
+    # EnableDefaultNoneItems=false: the SDK's glob would make src\lib's DLLs (a local game's, from
+    # scripts\build.ps1) candidates that resolve ahead of the hint paths into $refs.
     $artifacts = Join-Path $Work "dotnet\$($fw.Name)"
     dotnet build (Join-Path $root "src\UnityRTX.csproj") --configuration Release --framework $fw.Name `
-        --artifacts-path $artifacts "-p:UnityRefs=$refs"
+        --artifacts-path $artifacts "-p:UnityRefs=$refs" "-p:EnableDefaultNoneItems=false"
     Check "dotnet build ($($fw.Name))"
     $plugins[$fw.Name] = (Get-ChildItem $artifacts -Recurse -Filter UnityRemix.dll | Where-Object { $_.FullName -match "\\bin\\" } | Select-Object -First 1).DirectoryName
 }
@@ -151,7 +155,7 @@ UnityRTX $hash, with OpenRemix $($openremixCommit.Substring(0, 7)) and BepInEx $
 Install: extract everything here into the folder of a 64-bit Unity (Mono) game, beside its .exe,
 then start the game. Press F12 (or Alt+X) in game for OpenRemix's settings.
 
-This UnityRemix.dll is for Unity 2021.2 and newer. For an older game (DUSK's Unity 2018), replace
+This UnityRemix.dll is for Unity 2022.3 and newer. For Unity 2020.3 to 2021.1, replace
 BepInEx\plugins\UnityRTX\UnityRemix.dll with net472\UnityRemix.dll from the UnityRTX-plugin build.
 
 Games already using BepInEx 5 need only BepInEx\plugins\UnityRTX\.
