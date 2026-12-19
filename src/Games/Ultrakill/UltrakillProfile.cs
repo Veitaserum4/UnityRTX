@@ -98,7 +98,7 @@ namespace UnityRemix.Games.Ultrakill
             material.name.StartsWith("Default-Material", StringComparison.Ordinal) ||
             UltrakillOilStains.IsStainMaterial(material) ||
             IsHeatWave(material) ||
-            (ShaderPassThrough.Installed && IsFresnelGlass(material));
+            (ShaderPassThrough.Installed && IsPassedThroughGlass(material));
 
         // Limbo's TV-screen walls (LIMBO_WALLS) show _LimboSky in screen space (times their own
         // texture, with glitches): the LimboSkybox camera's view of a miniature scene elsewhere
@@ -160,9 +160,17 @@ namespace UnityRemix.Games.Ultrakill
                             break;
                         }
                 passedThroughGlows.Clear();
+                var glass = new HashSet<Material>();
                 foreach (var r in limboWalls)
-                    if (r != null && IsOrbGlow(r))
-                        passedThroughGlows.Add(r.GetInstanceID());
+                    if (r != null)
+                    {
+                        if (IsOrbGlow(r))
+                            passedThroughGlows.Add(r.GetInstanceID());
+                        foreach (var m in r.sharedMaterials)
+                            if (IsFresnelGlass(m))
+                                glass.Add(m);
+                    }
+                passedThroughGlass = glass;
             }
             foreach (var r in limboWalls)
                 if (r != null)
@@ -183,9 +191,9 @@ namespace UnityRemix.Games.Ultrakill
 
         // ULTRAKILL/Master's unlit see-through FRESNEL variant (soul orbs and other bonus
         // crystals): texture x _Color plus _FresnelColor towards the rim, more opaque there. It
-        // passes through as the game draws it; path-traced, it was a dim grey lit sheet. 5-3's
-        // hologram Gabriel (GabrieHologram, skinned, additive) is path-traced as an additive glow:
-        // the pass-through draws no skinned meshes, and his look hardly needs it.
+        // passes through as the game draws it; path-traced, it was a dim grey lit sheet. Only on
+        // the MeshRenderers the scan lists: the pass-through draws no skinned meshes, so skinned
+        // ones (5-3's hologram Gabriel, Minos and Sisyphus Prime's glowing bodies) are path-traced.
         // A soul orb's glow: a camera-facing quad beside it in Sprites/Default, drawn just before
         // it (queue 2999, no depth). Path-traced it covered the orb (the replay depth-tests against
         // it) and blended unlike the game; it passes through with the orb.
@@ -197,6 +205,12 @@ namespace UnityRemix.Games.Ultrakill
         }
 
         private readonly HashSet<int> passedThroughGlows = new HashSet<int>();
+        // The pass-through's FRESNEL glass materials, replaced whole by each scan (read while
+        // materials convert). IsRendererInvisible asks IsHiddenRenderer, which scans, first.
+        private volatile HashSet<Material> passedThroughGlass = new HashSet<Material>();
+
+        private bool IsPassedThroughGlass(Material material) =>
+            IsFresnelGlass(material) && passedThroughGlass.Contains(material);
 
         public override bool IsHiddenRenderer(Renderer renderer)
         {
@@ -209,8 +223,7 @@ namespace UnityRemix.Games.Ultrakill
 
         private static bool IsFresnelGlass(Material material) =>
             material != null && material.shader != null && material.shader.name == "ULTRAKILL/Master" &&
-            material.IsKeywordEnabled("FRESNEL") && material.IsKeywordEnabled("TRANSPARENCY") &&
-            !material.name.StartsWith("GabrieHologram", StringComparison.Ordinal);
+            material.IsKeywordEnabled("FRESNEL") && material.IsKeywordEnabled("TRANSPARENCY");
 
         // ULTRAKILL/HeatWave: heat haze, the view behind it bent by scrolling noise. Its pass 0
         // is a GrabPass (_GrabTexture), pass 1 the distortion, which the replay draws over the
