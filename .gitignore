@@ -69,3 +69,6 @@ lib/
 BuildInfo.cs
 
 BepInEx/
+
+# scripts\ci\package.ps1 downloads and output
+_work/

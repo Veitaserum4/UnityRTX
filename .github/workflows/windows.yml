@@ -1,0 +1,51 @@
+# UnityRTX packaged with everything it needs to run (scripts/ci/package.ps1): BepInEx 5, the
+# plugin, its host-pass DLL and OpenRemix's runtime from OpenRemix's nightly release.
+#   UnityRTX-win-x64   extract into a Unity game's folder
+#   UnityRTX-plugin    the plugin alone (both frameworks), for updates and older Unity games
+name: Windows package
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Meson and Ninja
+        run: pip install meson ninja
+
+      - name: API compatibility test
+        run: dotnet run --project tests/RemixApiCompatibility --configuration Release
+
+      - name: Build and package
+        id: package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/package.ps1 -Output _work/package
+
+      - name: Upload full install
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnityRTX-win-x64-${{ steps.package.outputs.version }}-openremix-${{ steps.package.outputs.openremix }}
+          path: _work/package/UnityRTX-win-x64
+          include-hidden-files: true   # BepInEx's .doorstop_version
+          retention-days: 30
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnityRTX-plugin-${{ steps.package.outputs.version }}
+          path: _work/package/UnityRTX-plugin
+          retention-days: 30

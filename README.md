@@ -27,6 +27,16 @@ A BepInEx plugin that brings path tracing to most modern Unity games, rendered b
 
 
 ## Installation
+Each push builds a ready-to-run package (the **Windows package** workflow in the repository's Actions
+tab):
+
+- `UnityRTX-win-x64-…`: BepInEx 5, the plugin, `UnityRTXHostPass.dll` and OpenRemix's runtime (its
+  nightly release). Extract it into the game's folder, beside its `.exe`.
+- `UnityRTX-plugin-…`: the plugin alone, for updating an install. `netstandard2.1/` is for Unity
+  2021.2 and newer, `net472/` for older games (DUSK).
+
+`scripts/ci/package.ps1` makes the same package locally. To install by hand:
+
 1. Install BepInEx 5 in your Unity game
 2. Put UnityRTX in `BepInEx/plugins/UnityRTX/`:
    - `UnityRemix.dll` (the plugin)
