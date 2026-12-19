@@ -18,6 +18,8 @@ bld/
 [Bb]in/
 [Oo]bj/
 [Ll]og/
+# but not DXVK's logging sources, which the host-pass DLL compiles
+!native/deps/dxbc/src/util/log/
 
 # Visual Studio cache/options directory
 .vs/
