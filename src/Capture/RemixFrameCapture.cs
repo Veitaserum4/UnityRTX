@@ -43,11 +43,11 @@ namespace UnityRemix
         private List<MeshRenderer> cachedRenderers = new List<MeshRenderer>();
         // Those CaptureStaticMeshes looks at each frame: the cached ones less those left to the
         // scene scan for good (a static batch's slice it has read), most of a large level.
-        private readonly List<MeshRenderer> frameRenderers = new List<MeshRenderer>();
+        private List<MeshRenderer> frameRenderers = new List<MeshRenderer>();
         private readonly HashSet<int> scanOwnedRenderers = new HashSet<int>();
         private List<SkinnedMeshRenderer> cachedSkinnedRenderers = new List<SkinnedMeshRenderer>();
-        private readonly HashSet<int> cachedRendererIds = new HashSet<int>();
-        private readonly HashSet<int> cachedSkinnedRendererIds = new HashSet<int>();
+        private HashSet<int> cachedRendererIds = new HashSet<int>();
+        private HashSet<int> cachedSkinnedRendererIds = new HashSet<int>();
         private readonly List<MeshInstanceData> cachedStaticInstances = new List<MeshInstanceData>();
 
         // Particle system caching
@@ -155,10 +155,13 @@ namespace UnityRemix
             public Vector2[] baseUVs;
             public Color32[] colors;
             public List<int[]> submeshTriangles;
+            public int meshId;
+            public bool batched, empty;       // empty: nothing to draw, or unreadable
+            public int readFrame, usedFrame;
         }
         private readonly Dictionary<int, CachedScrollingMesh> cachedScrollingMeshes = new Dictionary<int, CachedScrollingMesh>();
-        private readonly HashSet<int> scrollingRendererIds = new HashSet<int>();
-        private readonly List<MeshRenderer> cachedScrollingRenderers = new List<MeshRenderer>();
+        private HashSet<int> scrollingRendererIds = new HashSet<int>();
+        private List<MeshRenderer> cachedScrollingRenderers = new List<MeshRenderer>();
         
         // Cached baked meshes for skinned renderers
         private Dictionary<int, Mesh> bakedMeshes = new Dictionary<int, Mesh>();
@@ -962,8 +965,8 @@ namespace UnityRemix
             public SkeletonPose skeleton;
         }
 
-        private readonly Dictionary<int, CachedStaticRendererInfo> cachedStaticInfo = new Dictionary<int, CachedStaticRendererInfo>(1024);
-        private readonly Dictionary<int, CachedSkinnedRendererInfo> cachedSkinnedInfo = new Dictionary<int, CachedSkinnedRendererInfo>(128);
+        private Dictionary<int, CachedStaticRendererInfo> cachedStaticInfo = new Dictionary<int, CachedStaticRendererInfo>(1024);
+        private Dictionary<int, CachedSkinnedRendererInfo> cachedSkinnedInfo = new Dictionary<int, CachedSkinnedRendererInfo>(128);
         private readonly HashSet<int> reusableValidSkinnedIds = new HashSet<int>();
         private readonly HashSet<int> overlaySkinnedIds = new HashSet<int>();
         private readonly HashSet<long> loggedSkinPasses = new HashSet<long>(); // CaptureSkinnedMeshes: a later skin of the same mesh and skeleton
@@ -1181,6 +1184,7 @@ namespace UnityRemix
         {
             invalidateRequested = false;
             rendererCacheFrame = -1;
+            rendererSweep = null;
             lastCameraTrackFrame = -100;
             lastTrackedCamera = null;
             cachedRenderers.Clear();
@@ -1233,98 +1237,284 @@ namespace UnityRemix
             logger.LogInfo("Renderer caches invalidated");
         }
         
-        /// <summary>
-        /// Refresh renderer cache (includes inactive renderers so newly activated weapons/objects are tracked immediately)
-        /// </summary>
-        private void RefreshRendererCache(int frameCount)
+        // The sweep over every renderer in the scene (inactive ones too, so weapons and objects are
+        // tracked as soon as they activate), every RendererCacheDuration frames. It takes tens of
+        // milliseconds in a large level, so it runs a slice a frame and fills lists of its own;
+        // the capture keeps the previous ones until it is done.
+        private const double RendererSweepSliceMs = 1.0;
+        private IEnumerator<string> rendererSweep;
+        private bool inSweepSlice;
+        private int sweepAdvancedFrame = -1;
+        private readonly TrackedRenderers sweptRenderers = new TrackedRenderers();
+        // Renderers tracked by other means while a sweep runs: its lists may have been read
+        // before they existed.
+        private readonly List<Renderer> trackedDuringSweep = new List<Renderer>();
+
+        private sealed class TrackedRenderers
         {
-            cachedRenderers.Clear();
-            frameRenderers.Clear();
-            cachedSkinnedRenderers.Clear();
-            cachedRendererIds.Clear();
-            cachedSkinnedRendererIds.Clear();
-            cachedStaticInfo.Clear();
-            cachedSkinnedInfo.Clear();
+            public List<MeshRenderer> renderers = new List<MeshRenderer>();
+            public List<MeshRenderer> frame = new List<MeshRenderer>();
+            public List<MeshRenderer> scrolling = new List<MeshRenderer>();
+            public List<SkinnedMeshRenderer> skinned = new List<SkinnedMeshRenderer>();
+            public HashSet<int> ids = new HashSet<int>();
+            public HashSet<int> scrollingIds = new HashSet<int>();
+            public HashSet<int> skinnedIds = new HashSet<int>();
+            public Dictionary<int, CachedStaticRendererInfo> staticInfo = new Dictionary<int, CachedStaticRendererInfo>(1024);
+            public Dictionary<int, CachedSkinnedRendererInfo> skinnedInfo = new Dictionary<int, CachedSkinnedRendererInfo>(128);
+
+            public void Clear()
+            {
+                renderers.Clear();
+                frame.Clear();
+                scrolling.Clear();
+                skinned.Clear();
+                ids.Clear();
+                scrollingIds.Clear();
+                skinnedIds.Clear();
+                staticInfo.Clear();
+                skinnedInfo.Clear();
+            }
+        }
+
+        private static void Exchange<T>(ref T a, ref T b)
+        {
+            T held = a;
+            a = b;
+            b = held;
+        }
+
+        // The Track functions write to the capture's fields: a slice runs with the sweep's lists there.
+        private void ExchangeTrackedRenderers()
+        {
+            Exchange(ref cachedRenderers, ref sweptRenderers.renderers);
+            Exchange(ref frameRenderers, ref sweptRenderers.frame);
+            Exchange(ref cachedScrollingRenderers, ref sweptRenderers.scrolling);
+            Exchange(ref cachedSkinnedRenderers, ref sweptRenderers.skinned);
+            Exchange(ref cachedRendererIds, ref sweptRenderers.ids);
+            Exchange(ref scrollingRendererIds, ref sweptRenderers.scrollingIds);
+            Exchange(ref cachedSkinnedRendererIds, ref sweptRenderers.skinnedIds);
+            Exchange(ref cachedStaticInfo, ref sweptRenderers.staticInfo);
+            Exchange(ref cachedSkinnedInfo, ref sweptRenderers.skinnedInfo);
+        }
+
+        /// <summary>
+        /// Keeps the renderer lists current: at once after a scene change, a slice a frame when due.
+        /// </summary>
+        private void UpdateRendererCache(int frameCount)
+        {
+            bool atOnce = rendererCacheFrame < 0;
+            if (!atOnce && sweepAdvancedFrame == frameCount)
+                return;
+            sweepAdvancedFrame = frameCount;
+            if (rendererSweep == null)
+            {
+                if (!atOnce && frameCount - rendererCacheFrame <= configRendererCacheDuration.Value)
+                    return;
+                sweptRenderers.Clear();
+                trackedDuringSweep.Clear();
+                rendererSweep = SweepRenderers(atOnce);
+            }
+
+            bool finished = false;
+            bool sliced = false;
+            ExchangeTrackedRenderers();
+            inSweepSlice = true;
+            try
+            {
+                do finished = !rendererSweep.MoveNext();
+                while (!finished && atOnce);
+                sliced = !finished;
+            }
+            finally
+            {
+                inSweepSlice = false;
+                if (!finished)
+                    ExchangeTrackedRenderers();
+                if (!sliced)
+                    rendererSweep = null;
+                // It threw: the lists in use stay until the next one is due.
+                if (!finished && !sliced && !atOnce)
+                    rendererCacheFrame = frameCount;
+            }
+            if (!finished)
+                return;
+
+            // The sweep's lists are the capture's now.
+            sweptRenderers.Clear();
+            trackedDuringSweep.Clear();
             skeletonPoses.Clear();
             lastCameraTrackFrame = -100;
-            trackedParticleSystems.Clear();
-            trackedParticleSystemIds.Clear();
-            meshParticleInstancing.Clear();
-            trackedTrailRenderers.Clear();
-            trackedTrailRendererIds.Clear();
-            _capturedParticleMatIds.Clear();
-            _particleLookCache.Clear();
-            _particleTraitsCache.Clear();
-            cachedScrollingMeshes.Clear();
-            scrollingRendererIds.Clear();
-            // Asked again: a game may know its player's body only after it has spawned.
-            playerBodyRenderers.Clear();
-            ghostChannelAnswers.Clear();
-            cachedScrollingRenderers.Clear();
-            // The scroll detection cache is kept (cleared on scene load): re-detecting every
-            // renderer here made each refresh a spike. Property-block scrolling is still seen
-            // live by CaptureStaticMeshes.
             skinnedRoundRobinIndex = 0;
-            
+            ghostChannelAnswers.Clear();
+            DropUnusedScrollingMeshes(frameCount);
+            rendererCacheFrame = frameCount;
+            snapshotsStale = true;
+        }
+
+        // Yields wherever the rest can wait for the next frame. A scene search cannot be split, so
+        // each has a frame to itself. The scroll detection cache is kept (cleared on scene load);
+        // property-block scrolling is still seen live by CaptureStaticMeshes.
+        private IEnumerator<string> SweepRenderers(bool atOnce)
+        {
+            var timing = new SweepTiming();
+
             // Lower-detail LOD levels are not captured: the detailed level is (LodFilter).
+            timing.Begin();
             var lowerLodRenderers = LodFilter.CollectLowerLevelRenderers(out _);
-            var allStatic = UnityCompat.FindSceneComponentsIncludingInactive<MeshRenderer>();
+            timing.End("LOD groups");
+            yield return null;
+
+            timing.Begin();
+            var allStatic = UnityCompat.FindAllSceneComponents<MeshRenderer>();
+            timing.End("find meshes");
+            yield return null;
+            timing.Begin();
             for (int i = 0; i < allStatic.Length; i++)
             {
                 var r = allStatic[i];
                 if (r != null && !lowerLodRenderers.Contains(r.GetInstanceID()))
                     TrackMeshRenderer(r);
+                if (timing.SliceSpent)
+                {
+                    timing.End("meshes");
+                    yield return null;
+                    timing.Begin();
+                }
             }
+            timing.End("meshes");
+            yield return null;
 
-            var allSkinned = UnityCompat.FindSceneComponentsIncludingInactive<SkinnedMeshRenderer>();
+            timing.Begin();
+            var allSkinned = UnityCompat.FindAllSceneComponents<SkinnedMeshRenderer>();
+            timing.End("find skinned");
+            yield return null;
+            timing.Begin();
             for (int i = 0; i < allSkinned.Length; i++)
             {
                 var sr = allSkinned[i];
                 if (sr != null && !lowerLodRenderers.Contains(sr.GetInstanceID()))
                     TrackSkinnedRenderer(sr);
+                if (timing.SliceSpent)
+                {
+                    timing.End("skinned");
+                    yield return null;
+                    timing.Begin();
+                }
             }
+            timing.End("skinned");
+            yield return null;
 
-            var allParticles = UnityCompat.FindSceneComponentsIncludingInactive<ParticleSystemRenderer>();
+            // Particle systems and trails stay tracked while they exist: only new ones are added.
+            timing.Begin();
+            var allParticles = UnityCompat.FindAllSceneComponents<ParticleSystemRenderer>();
+            timing.End("find particles");
+            yield return null;
+            timing.Begin();
+            PruneParticleSystems();
+            meshParticleInstancing.Clear();
+            _capturedParticleMatIds.Clear();
+            _particleLookCache.Clear();
+            _particleTraitsCache.Clear();
             for (int i = 0; i < allParticles.Length; i++)
+            {
                 TrackParticleRenderer(allParticles[i]);
+                if (timing.SliceSpent)
+                {
+                    timing.End("particles");
+                    yield return null;
+                    timing.Begin();
+                }
+            }
+            timing.End("particles");
+            yield return null;
 
-            var allTrails = UnityCompat.FindSceneComponentsIncludingInactive<TrailRenderer>();
+            timing.Begin();
+            PruneTrailRenderers();
+            var allTrails = UnityCompat.FindAllSceneComponents<TrailRenderer>();
             for (int i = 0; i < allTrails.Length; i++)
                 TrackTrailRenderer(allTrails[i]);
+            // Asked again: a game may know its player's body only after it has spawned.
+            playerBodyRenderers.Clear();
+            timing.End("trails");
+            yield return null;
 
             // Ensure all scene Animators continue ticking when cameras have cullingMask = 0
-            var allAnimators = UnityEngine.Object.FindObjectsOfType<Animator>();
+            timing.Begin();
+            var allAnimators = UnityCompat.FindActiveSceneComponents<Animator>();
+            timing.End("find animators");
+            yield return null;
+            timing.Begin();
             for (int i = 0; i < allAnimators.Length; i++)
             {
                 var a = allAnimators[i];
                 if (a != null && a.cullingMode != AnimatorCullingMode.AlwaysAnimate)
                     a.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-            }
-            
-            rendererCacheFrame = frameCount;
-            
-            if (VerboseLog.On) logger.LogInfo($"Renderer cache refreshed: {cachedRenderers.Count} static ({cachedScrollingRenderers.Count} scrolling UV), {cachedSkinnedRenderers.Count} skinned, {trackedParticleSystems.Count} particles, {lowerLodRenderers.Count} lower LOD levels skipped");
-            
-            if (configDebugLogInterval.Value > 0)
-            {
-                int gridCount = 0, combinedCount = 0, noMeshCount = 0, disabledCount = 0;
-                foreach (var r in cachedRenderers)
+                if (timing.SliceSpent)
                 {
-                    if (r == null) continue;
-                    if (!r.enabled || !r.gameObject.activeInHierarchy) { disabledCount++; continue; }
-                    var info = GetOrCreateStaticInfo(r);
-                    var mf = info.filter;
-                    if (mf == null || mf.sharedMesh == null) { noMeshCount++; continue; }
-                    string mn = mf.sharedMesh.name;
-                    if (mn != null && mn.Contains("Endless")) gridCount++;
-                    if (mn != null && mn.StartsWith("Combined Mesh")) combinedCount++;
+                    timing.End("animators");
+                    yield return null;
+                    timing.Begin();
                 }
-                logger.LogInfo($"  breakdown: grid={gridCount} combined={combinedCount} disabled={disabledCount} noMesh={noMeshCount}");
-                
-
             }
-            
-            snapshotsStale = true;
+
+            // Last, in the frame the lists change over: nothing is tracked between the two.
+            foreach (var tracked in trackedDuringSweep)
+            {
+                if (tracked == null || lowerLodRenderers.Contains(tracked.GetInstanceID()))
+                    continue;
+                if (tracked is MeshRenderer mesh)
+                    TrackMeshRenderer(mesh);
+                else if (tracked is SkinnedMeshRenderer skinned)
+                    TrackSkinnedRenderer(skinned);
+            }
+            timing.End("animators");
+
+            if (RemixProfiler.Enabled)
+                logger.LogInfo($"[RendererSweep] {(atOnce ? "at once" : "sliced")}: {cachedRenderers.Count} static ({frameRenderers.Count} per frame, {cachedScrollingRenderers.Count} scrolling), " +
+                               $"{cachedSkinnedRenderers.Count} skinned, {trackedParticleSystems.Count} particles, {lowerLodRenderers.Count} lower LOD levels skipped, {trackedDuringSweep.Count} tracked meanwhile | {timing}");
+        }
+
+        // What a renderer sweep's phases cost, for its log line.
+        private sealed class SweepTiming
+        {
+            private readonly List<string> names = new List<string>();
+            private readonly List<double> totals = new List<double>();
+            private long begun;
+            private int slices;
+            private double longest;
+
+            public bool SliceSpent => RemixProfiler.ElapsedMs(begun) >= RendererSweepSliceMs;
+
+            public void Begin() => begun = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            public void End(string phase)
+            {
+                double ms = RemixProfiler.ElapsedMs(begun);
+                slices++;
+                longest = Math.Max(longest, ms);
+                int i = names.IndexOf(phase);
+                if (i < 0)
+                {
+                    names.Add(phase);
+                    totals.Add(ms);
+                }
+                else
+                {
+                    totals[i] += ms;
+                }
+            }
+
+            public override string ToString()
+            {
+                var text = new System.Text.StringBuilder();
+                double total = 0;
+                for (int i = 0; i < names.Count; i++)
+                {
+                    total += totals[i];
+                    text.Append(i > 0 ? ", " : "").Append(names[i]).Append(' ').Append(totals[i].ToString("F1"));
+                }
+                return $"{total:F1}ms in {slices} slices, longest {longest:F1}ms [{text}]";
+            }
         }
 
         // Diagnostics (LookAtDiagnostics): the nearest tracked renderer this capture would draw
@@ -1353,6 +1543,8 @@ namespace UnityRemix
 
         private void TrackMeshRenderer(MeshRenderer r)
         {
+            if (r != null && rendererSweep != null && !inSweepSlice && !cachedRendererIds.Contains(r.GetInstanceID()))
+                trackedDuringSweep.Add(r);
             // Still the scene scan's (a swapped mesh leaves its static batch): nothing to ask again.
             if (r != null && scanOwnedRenderers.Contains(r.GetInstanceID()) && r.isPartOfStaticBatch)
             {
@@ -1374,6 +1566,8 @@ namespace UnityRemix
 
         private void TrackSkinnedRenderer(SkinnedMeshRenderer sr)
         {
+            if (sr != null && rendererSweep != null && !inSweepSlice && !cachedSkinnedRendererIds.Contains(sr.GetInstanceID()))
+                trackedDuringSweep.Add(sr);
             if (sr == null || SceneMeshScanner.IsRendererInvisible(sr) || !cachedSkinnedRendererIds.Add(sr.GetInstanceID()))
                 return;
             cachedSkinnedRenderers.Add(sr);
@@ -1537,30 +1731,11 @@ namespace UnityRemix
             // effect the profile hides (a screen distortion its pass-through replays).
             var childRenderers = cam.GetComponentsInChildren<MeshRenderer>(false);
             for (int i = 0; i < childRenderers.Length; i++)
-            {
-                var r = childRenderers[i];
-                if (r != null && !SceneMeshScanner.IsRendererInvisible(r) && cachedRendererIds.Add(r.GetInstanceID()))
-                {
-                    cachedRenderers.Add(r);
-                    frameRenderers.Add(r);
-                    GetOrCreateStaticInfo(r);
-                }
-            }
+                TrackMeshRenderer(childRenderers[i]);
             
             var childSkinned = cam.GetComponentsInChildren<SkinnedMeshRenderer>(false);
             for (int i = 0; i < childSkinned.Length; i++)
-            {
-                var sr = childSkinned[i];
-                if (sr != null && !SceneMeshScanner.IsRendererInvisible(sr) && cachedSkinnedRendererIds.Add(sr.GetInstanceID()))
-                {
-                    cachedSkinnedRenderers.Add(sr);
-                    if (!sr.updateWhenOffscreen)
-                        sr.updateWhenOffscreen = true;
-                    var info = GetOrCreateSkinnedInfo(sr);
-                    if (info.animator != null && info.animator.cullingMode != AnimatorCullingMode.AlwaysAnimate)
-                        info.animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                }
-            }
+                TrackSkinnedRenderer(childSkinned[i]);
         }
 
         /// <summary>

@@ -46,7 +46,7 @@ namespace UnityRemix
                     trackedSprites.Add(sprite);
                     // Single Window draws nothing with the game's cameras: an animator culled
                     // with its renderer would hold a flipbook (a fire just lit) on one frame until
-                    // the next scene-wide sweep (RefreshRendererCache) let it run.
+                    // the next scene-wide sweep (SweepRenderers) let it run.
                     var animator = sprite.GetComponent<Animator>();
                     if (animator != null && animator.cullingMode != AnimatorCullingMode.AlwaysAnimate)
                         animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;

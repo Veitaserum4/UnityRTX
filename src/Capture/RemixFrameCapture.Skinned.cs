@@ -22,11 +22,7 @@ namespace UnityRemix
         /// </summary>
         public void CaptureSkinnedMeshes(FrameState state, int frameCount)
         {
-            // Rebuild cache if stale
-            if (frameCount - rendererCacheFrame > configRendererCacheDuration.Value || rendererCacheFrame < 0)
-            {
-                RefreshRendererCache(frameCount);
-            }
+            UpdateRendererCache(frameCount);
             
             if (!configCaptureSkinnedMeshes.Value)
                 return;

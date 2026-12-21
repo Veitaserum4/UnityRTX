@@ -66,7 +66,7 @@ namespace UnityRemix.Games.Ultrakill
         {
             bloodStains.Capture(Logger, materials, state);
             oilStains.Capture(Logger, materials, state);
-            lightning.Update(Logger, frameCount);
+            lightning.Update();
         }
 
         private readonly UltrakillLightning lightning = new UltrakillLightning();
@@ -75,7 +75,6 @@ namespace UnityRemix.Games.Ultrakill
         {
             bloodStains.Reset();
             oilStains.Reset();
-            lightning.Reset();
             limboWallsFrame = -100000; // rescan the Limbo walls
             string level = CurrentLevel();
             inMuseum = level == "CreditsMuseum2";
@@ -158,9 +157,14 @@ namespace UnityRemix.Games.Ultrakill
             ShaderPassThrough.Installed && OpensViewPortal(material);
 
         // The Limbo walls (LIMBO_WALLS): their shader passes through (its sky texture, _LimboSky,
-        // becomes the path-traced frame), scanned on scene load and every 600 frames (a scan
-        // walks every MeshRenderer in the scene), with the soul orbs and heat-haze meshes.
-        private readonly List<Renderer> limboWalls = new List<Renderer>();
+        // becomes the path-traced frame), scanned on scene load and every 600 frames, with the
+        // soul orbs and heat-haze meshes. A scan walks every MeshRenderer in the scene: the
+        // periodic one takes a slice a frame, the list before it in use until it is done.
+        private const double LimboScanSliceMs = 0.5;
+        private List<Renderer> limboWalls = new List<Renderer>();
+        private List<Renderer> limboWallsFound = new List<Renderer>();
+        private MeshRenderer[] limboScan;
+        private int limboScanNext;
         private int limboWallsFrame = -1000;
 
         public override bool UsesShaderPassThrough => true;
@@ -174,6 +178,61 @@ namespace UnityRemix.Games.Ultrakill
             return sky != null ? sky : Shader.GetGlobalTexture("_LimboSky");
         }
 
+        private void ScanLimboWalls(bool atOnce)
+        {
+            if (atOnce)
+                limboScan = null;
+            if (limboScan == null)
+            {
+                if (!atOnce && Time.frameCount - limboWallsFrame < 600)
+                    return;
+                // Inactive ones too: soul orbs wait in rooms not yet reached.
+                limboWallsFrame = Time.frameCount;
+                limboScan = UnityCompat.FindAllSceneComponents<MeshRenderer>();
+                limboScanNext = 0;
+                limboWallsFound.Clear();
+                if (!atOnce)
+                    return; // the search is this frame's slice
+            }
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            while (limboScanNext < limboScan.Length)
+            {
+                if (!atOnce && RemixProfiler.ElapsedMs(start) >= LimboScanSliceMs)
+                    return;
+                var r = limboScan[limboScanNext++];
+                if (r == null)
+                    continue;
+                foreach (var m in r.sharedMaterials)
+                    if (m != null && (m.IsKeywordEnabled("LIMBO_WALLS") || IsFresnelGlass(m) || IsHeatWave(m)))
+                    {
+                        // A soul orb's glow quad (its sibling, drawn just before it) too.
+                        if (IsFresnelGlass(m) && r.transform.parent != null)
+                            foreach (var sibling in r.transform.parent.GetComponentsInChildren<MeshRenderer>(true))
+                                if (sibling != r && IsOrbGlow(sibling) && !limboWallsFound.Contains(sibling))
+                                    limboWallsFound.Add(sibling);
+                        limboWallsFound.Add(r);
+                        break;
+                    }
+            }
+            limboScan = null;
+            var previous = limboWalls;
+            limboWalls = limboWallsFound;
+            limboWallsFound = previous;
+            limboWallsFound.Clear();
+            passedThroughGlows.Clear();
+            var glass = new HashSet<Material>();
+            foreach (var r in limboWalls)
+                if (r != null)
+                {
+                    if (IsOrbGlow(r))
+                        passedThroughGlows.Add(r.GetInstanceID());
+                    foreach (var m in r.sharedMaterials)
+                        if (IsFresnelGlass(m))
+                            glass.Add(m);
+                }
+            passedThroughGlass = glass;
+        }
+
         public override void GetPassThroughRenderers(Camera worldCamera, List<Renderer> renderers)
         {
             // One destroyed: its room was replaced (a checkpoint restores a clone of it), whose
@@ -185,36 +244,7 @@ namespace UnityRemix.Games.Ultrakill
                     replaced = true;
                     break;
                 }
-            if (replaced || Time.frameCount - limboWallsFrame >= 600)
-            {
-                // Inactive ones too: soul orbs wait in rooms not yet reached.
-                limboWallsFrame = Time.frameCount;
-                limboWalls.Clear();
-                foreach (var r in UnityCompat.FindSceneComponentsIncludingInactive<MeshRenderer>())
-                    foreach (var m in r.sharedMaterials)
-                        if (m != null && (m.IsKeywordEnabled("LIMBO_WALLS") || IsFresnelGlass(m) || IsHeatWave(m)))
-                        {
-                            // A soul orb's glow quad (its sibling, drawn just before it) too.
-                            if (IsFresnelGlass(m) && r.transform.parent != null)
-                                foreach (var sibling in r.transform.parent.GetComponentsInChildren<MeshRenderer>(true))
-                                    if (sibling != r && IsOrbGlow(sibling) && !limboWalls.Contains(sibling))
-                                        limboWalls.Add(sibling);
-                            limboWalls.Add(r);
-                            break;
-                        }
-                passedThroughGlows.Clear();
-                var glass = new HashSet<Material>();
-                foreach (var r in limboWalls)
-                    if (r != null)
-                    {
-                        if (IsOrbGlow(r))
-                            passedThroughGlows.Add(r.GetInstanceID());
-                        foreach (var m in r.sharedMaterials)
-                            if (IsFresnelGlass(m))
-                                glass.Add(m);
-                    }
-                passedThroughGlass = glass;
-            }
+            ScanLimboWalls(replaced || limboWallsFrame < 0);
             foreach (var r in limboWalls)
                 if (r != null)
                     renderers.Add(r);
@@ -259,8 +289,8 @@ namespace UnityRemix.Games.Ultrakill
         {
             if (!ShaderPassThrough.Installed)
                 return false;
-            if (Time.frameCount - limboWallsFrame >= 600)
-                GetPassThroughRenderers(null, new List<Renderer>()); // the scan the replay uses
+            if (limboWallsFrame < 0)
+                ScanLimboWalls(true); // the scan the replay uses, which keeps it current
             return passedThroughGlows.Contains(renderer.GetInstanceID());
         }
 
@@ -385,12 +415,17 @@ namespace UnityRemix.Games.Ultrakill
         private UnityEngine.Object lastPalette;
         private int paletteSearchFrame = -1000;
 
+        // Looked up once: a lookup by name walks every loaded type (tens of milliseconds), and
+        // levels without the component search for it again and again.
+        private static readonly Lazy<Type> paletteConverterType = new Lazy<Type>(() => AccessTools.TypeByName("ConvertPaletteToLUT"));
+        private static readonly Lazy<Type> postProcessHandlerType = new Lazy<Type>(() => AccessTools.TypeByName("PostProcessV2_Handler"));
+
         private void WatchPalette()
         {
             if (paletteConverter == null && Time.frameCount - paletteSearchFrame >= 120)
             {
                 paletteSearchFrame = Time.frameCount;
-                var type = AccessTools.TypeByName("ConvertPaletteToLUT");
+                var type = paletteConverterType.Value;
                 if (type != null)
                     paletteConverter = UnityEngine.Object.FindObjectOfType(type) as Component;
             }
@@ -571,7 +606,7 @@ namespace UnityRemix.Games.Ultrakill
             if (postProcessMaterial == null && Time.frameCount - postProcessFrame >= 120)
             {
                 postProcessFrame = Time.frameCount;
-                var type = AccessTools.TypeByName("PostProcessV2_Handler");
+                var type = postProcessHandlerType.Value;
                 var field = type != null ? AccessTools.Field(type, "postProcessV2_VSRM") : null;
                 var handler = type != null ? UnityEngine.Object.FindObjectOfType(type) : null;
                 if (field != null && handler != null)
@@ -672,6 +707,7 @@ namespace UnityRemix.Games.Ultrakill
                         portalComponents.Add(behaviour);
             }
             Vector3 eye = worldCamera.transform.position;
+            openingSurfaces = null;
             foreach (var portal in portalComponents)
             {
                 if (portal == null || !portal.isActiveAndEnabled)
@@ -685,8 +721,10 @@ namespace UnityRemix.Games.Ultrakill
                 float width = (float)shapeWidth.GetValue(shape), height = (float)shapeHeight.GetValue(shape);
                 if (width <= 0f || height <= 0f)
                     continue;
-                LogNearbyPortal(portal, entry, exit, mirror, width, height, eye);
-                if (mirror && !loggedPortalLayer)
+                // Its searches walk every renderer, several times a portal.
+                if (VerboseLog.On)
+                    LogNearbyPortal(portal, entry, exit, mirror, width, height, eye);
+                if (mirror && !loggedPortalLayer && VerboseLog.On)
                 {
                     // What a mirror's view adds (canSeePortalLayer: the Portal layer, 30).
                     loggedPortalLayer = true;
@@ -722,6 +760,23 @@ namespace UnityRemix.Games.Ultrakill
         // water sprite, a mirror's glass pane), once per portal: its openings stand past them.
         // Layers the game never draws are left out (the Archive mirror's OopsBlocker).
         private readonly Dictionary<int, float> openingLifts = new Dictionary<int, float>();
+        // The scene's transparent surfaces, listed once for all the portals new in a frame.
+        private List<Bounds> openingSurfaces;
+
+        private static List<Bounds> ListTransparentSurfaces()
+        {
+            var surfaces = new List<Bounds>();
+            foreach (var r in UnityCompat.FindActiveSceneComponents<MeshRenderer>())
+            {
+                int layer = r.gameObject.layer;
+                if (!r.enabled || layer == 16 || layer == 18 || layer == 20 || layer == 30)
+                    continue;
+                var m = r.sharedMaterial;
+                if (m != null && m.renderQueue >= 2500)
+                    surfaces.Add(r.bounds);
+            }
+            return surfaces;
+        }
 
         private float OpeningLift(Behaviour portal, Transform entry, Transform exit, bool mirror, float width, float height)
         {
@@ -729,19 +784,14 @@ namespace UnityRemix.Games.Ultrakill
             if (openingLifts.TryGetValue(id, out float lift))
                 return lift;
             lift = 0f;
+            if (openingSurfaces == null)
+                openingSurfaces = ListTransparentSurfaces();
             foreach (var end in mirror ? new[] { entry } : new[] { entry, exit })
             {
                 var toLocal = Matrix4x4.TRS(end.position, end.rotation, Vector3.one).inverse;
                 Vector3 normal = end.forward;
-                foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+                foreach (var b in openingSurfaces)
                 {
-                    if (!(r is MeshRenderer) || !r.enabled || r.gameObject.layer == 16 || r.gameObject.layer == 18 ||
-                        r.gameObject.layer == 20 || r.gameObject.layer == 30)
-                        continue;
-                    var m = r.sharedMaterial;
-                    if (m == null || m.renderQueue < 2500)
-                        continue;
-                    var b = r.bounds;
                     Vector3 c = toLocal.MultiplyPoint3x4(b.center);
                     float depth = Mathf.Abs(b.extents.x * normal.x) + Mathf.Abs(b.extents.y * normal.y) + Mathf.Abs(b.extents.z * normal.z);
                     float reach = Mathf.Abs(c.z) + depth;

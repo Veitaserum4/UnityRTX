@@ -263,6 +263,44 @@ namespace UnityRemix
             return (Stopwatch.GetTimestamp() - startTimestamp) * TicksToMs;
         }
 
+        // The longest single run of each named part since the last log line: which of them a
+        // phase's worst frame came from.
+        private static readonly System.Collections.Generic.List<string> _partNames = new System.Collections.Generic.List<string>();
+        private static readonly System.Collections.Generic.List<double> _partMax = new System.Collections.Generic.List<double>();
+
+        public static void NotePart(string part, double ms)
+        {
+            int i = _partNames.IndexOf(part);
+            if (i < 0)
+            {
+                _partNames.Add(part);
+                _partMax.Add(ms);
+            }
+            else if (ms > _partMax[i])
+            {
+                _partMax[i] = ms;
+            }
+        }
+
+        // Notes the part begun at the timestamp and starts the next one there.
+        public static void NotePart(string part, ref long start)
+        {
+            long now = Stopwatch.GetTimestamp();
+            NotePart(part, (now - start) * TicksToMs);
+            start = now;
+        }
+
+        private static string LongestParts()
+        {
+            var text = new System.Text.StringBuilder();
+            for (int i = 0; i < _partNames.Count; i++)
+            {
+                text.Append(i > 0 ? ", " : "").Append(_partNames[i]).Append(' ').Append(_partMax[i].ToString("F1"));
+                _partMax[i] = 0;
+            }
+            return text.ToString();
+        }
+
         public static void AddDetail(Detail detail, double ms)
         {
             _detailSum[(int)detail] += ms;
@@ -350,6 +388,7 @@ namespace UnityRemix
                 $"GpuSkinned={D(Detail.DrawGpuSkinned, rn)}ms ({_gpuSkinnedDraws / rn}), DynUpload={D(Detail.DrawDynUpload, rn)}ms ({_dynUploads / (double)rn:F1}) [Prep={D(Detail.DynUploadPrep, rn)}, Lock={D(Detail.DynUploadLock, rn)}, Native={D(Detail.DynUploadNative, rn)}], DynDraw={D(Detail.DrawDynDraw, rn)}ms ({_dynDraws / rn})" +
                 $"\n  Dynamic Breakdown: Particles[Discover={D(Detail.ParticleDiscover, n)}ms, Read={D(Detail.ParticleRead, n)}ms, Build={D(Detail.ParticleBuild, n)}ms (Append {D(Detail.ParticleAppend, n)}), Emit={D(Detail.ParticleEmit, n)}ms] ({_particles / n} particles, {_curveParticles / n} with lifetime curves, {_emittingSystems / n} systems), " +
                 $"Trails={D(Detail.Trails, n)}ms, Other={D(Detail.DynamicOther, n)}ms | GCs={gcCount - _prevGcCount} over {n} frames, heap {GC.GetTotalMemory(false) / (1024 * 1024)}MB" +
+                $"\n  Longest (ms): {LongestParts()}" +
                 nativeMsg
             );
 

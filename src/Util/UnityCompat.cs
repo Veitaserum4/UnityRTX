@@ -47,13 +47,14 @@ namespace UnityRemix
             return result.ToArray();
         }
 
-        // Object.FindObjectsByType<T>(FindObjectsSortMode.None) (Unity 2021.3.18+/2022.2+):
-        // active objects like FindObjectsOfType, without sorting them by instance ID.
+        // Object.FindObjectsByType(Type, FindObjectsInactive, FindObjectsSortMode.None) (Unity
+        // 2021.3.18+/2022.2+): as FindObjectsOfType, without sorting by instance ID.
         private static class UnsortedSceneFinder<T> where T : Component
         {
-            internal static readonly Func<T[]> Find = CreateFinder();
+            internal static readonly Func<T[]> FindActive = CreateFinder(1);
+            internal static readonly Func<T[]> FindAll = CreateFinder(2);
 
-            private static Func<T[]> CreateFinder()
+            private static Func<T[]> CreateFinder(int parameterCount)
             {
                 try
                 {
@@ -62,11 +63,16 @@ namespace UnityRemix
                         if (method.Name != "FindObjectsByType" || !method.IsGenericMethodDefinition)
                             continue;
                         var parameters = method.GetParameters();
-                        if (parameters.Length != 1 || !parameters[0].ParameterType.IsEnum ||
-                            parameters[0].ParameterType.Name != "FindObjectsSortMode")
+                        if (parameters.Length != parameterCount ||
+                            parameters[parameterCount - 1].ParameterType.Name != "FindObjectsSortMode" ||
+                            (parameterCount == 2 && parameters[0].ParameterType.Name != "FindObjectsInactive"))
                             continue;
-                        var none = System.Linq.Expressions.Expression.Constant(Enum.ToObject(parameters[0].ParameterType, 0));
-                        var call = System.Linq.Expressions.Expression.Call(method.MakeGenericMethod(typeof(T)), none);
+                        var arguments = new System.Linq.Expressions.Expression[parameterCount];
+                        arguments[parameterCount - 1] = System.Linq.Expressions.Expression.Constant(
+                            Enum.ToObject(parameters[parameterCount - 1].ParameterType, 0)); // None
+                        if (parameterCount == 2)
+                            arguments[0] = System.Linq.Expressions.Expression.Constant(Enum.Parse(parameters[0].ParameterType, "Include"));
+                        var call = System.Linq.Expressions.Expression.Call(method.MakeGenericMethod(typeof(T)), arguments);
                         return System.Linq.Expressions.Expression.Lambda<Func<T[]>>(call).Compile();
                     }
                 }
@@ -80,12 +86,16 @@ namespace UnityRemix
         // Active scene components in no particular order.
         public static T[] FindActiveSceneComponents<T>() where T : Component
         {
-            if (UnsortedSceneFinder<T>.Find != null)
-                return UnsortedSceneFinder<T>.Find();
+            if (UnsortedSceneFinder<T>.FindActive != null)
+                return UnsortedSceneFinder<T>.FindActive();
             if (SceneFinder<T>.Find != null)
                 return SceneFinder<T>.Find(false);
             return UnityEngine.Object.FindObjectsOfType<T>();
         }
+
+        // Scene components, inactive ones too, in no particular order.
+        public static T[] FindAllSceneComponents<T>() where T : Component =>
+            UnsortedSceneFinder<T>.FindAll != null ? UnsortedSceneFinder<T>.FindAll() : FindSceneComponentsIncludingInactive<T>();
 
         private static readonly Func<CanvasRenderer, Mesh> canvasGetMesh = CreateCanvasGetMesh();
 

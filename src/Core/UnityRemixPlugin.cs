@@ -947,6 +947,7 @@ namespace UnityRemix
 
                 // Capture particle systems and trail renderers
                 mainPhaseSw.Restart();
+                long particlesStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
                     frameCapture.CaptureParticleSystems(nextState, frameCount);
@@ -956,6 +957,8 @@ namespace UnityRemix
                     LogSource.LogError($"CaptureParticleSystems exception: {ex}");
                 }
 
+                long partStart = particlesStart;
+                RemixProfiler.NotePart("particles", ref partStart);
                 long trailsStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
@@ -965,6 +968,7 @@ namespace UnityRemix
                 {
                     LogSource.LogError($"CaptureTrailRenderers exception: {ex}");
                 }
+                RemixProfiler.NotePart("trails", ref partStart);
                 try
                 {
                     frameCapture.CaptureLineRenderers(nextState, frameCount);
@@ -973,6 +977,7 @@ namespace UnityRemix
                 {
                     LogSource.LogError($"CaptureLineRenderers exception: {ex}");
                 }
+                RemixProfiler.NotePart("lines", ref partStart);
                 try
                 {
                     frameCapture.CaptureSpriteRenderers(nextState, frameCount);
@@ -981,8 +986,10 @@ namespace UnityRemix
                 {
                     LogSource.LogError($"CaptureSpriteRenderers exception: {ex}");
                 }
+                RemixProfiler.NotePart("sprites", ref partStart);
                 RemixProfiler.AddDetail(RemixProfiler.Detail.Trails, RemixProfiler.ElapsedMs(trailsStart));
                 Games.GameProfiles.CaptureFrame(materialManager, nextState, frameCount);
+                RemixProfiler.NotePart("game profile", ref partStart);
                 try
                 {
                     LightShafts.Capture(nextState);
@@ -991,7 +998,9 @@ namespace UnityRemix
                 {
                     LogSource.LogError($"LightShafts.Capture exception: {ex}");
                 }
+                RemixProfiler.NotePart("light shafts", ref partStart);
                 ShaderPassThrough.Capture(cameraHandler?.CurrentCamera ?? Camera.main, frameCount);
+                RemixProfiler.NotePart("pass-through", ref partStart);
                 dynamicMs += mainPhaseSw.Elapsed.TotalMilliseconds;
                 
                 // Update scene scan visibility with the camera position resolved by CaptureStaticMeshes
@@ -1052,12 +1061,14 @@ namespace UnityRemix
                 }
                 dynamicMs += mainPhaseSw.Elapsed.TotalMilliseconds;
                 RemixProfiler.AddDetail(RemixProfiler.Detail.DynamicOther, mainPhaseSw.Elapsed.TotalMilliseconds);
+                RemixProfiler.NotePart("water", mainPhaseSw.Elapsed.TotalMilliseconds);
             }
 
             mainPhaseSw.Restart();
             fogManager?.Update();
             dynamicMs += mainPhaseSw.Elapsed.TotalMilliseconds;
             RemixProfiler.AddDetail(RemixProfiler.Detail.DynamicOther, mainPhaseSw.Elapsed.TotalMilliseconds);
+            RemixProfiler.NotePart("fog", mainPhaseSw.Elapsed.TotalMilliseconds);
 
             // Update SingleWindow framebuffer presenter & UI overlay
             mainPhaseSw.Restart();

@@ -26,6 +26,7 @@ namespace UnityRemix.Games.Ultrakill
         public static void Apply(Harmony harmony, ManualLogSource logger)
         {
             log = logger;
+            UltrakillLightning.Apply(harmony, logger);
             var postfix = new HarmonyMethod(typeof(UltrakillSpawnPatch), nameof(OnSpawned));
             int patched = 0;
             foreach (var typeName in typeNames)

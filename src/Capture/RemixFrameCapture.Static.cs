@@ -238,11 +238,7 @@ namespace UnityRemix
         {
             if (invalidateRequested)
                 InvalidateCaches();
-            // Rebuild cache if stale
-            if (frameCount - rendererCacheFrame > configRendererCacheDuration.Value || rendererCacheFrame < 0)
-            {
-                RefreshRendererCache(frameCount);
-            }
+            UpdateRendererCache(frameCount);
             TrackSpawnedObjects();
             if (snapshotsStale && snapshotsRead)
                 RefreshRendererSnapshots();
@@ -975,13 +971,25 @@ namespace UnityRemix
         /// Its slice is cached per renderer, compacted to the vertices it uses.
         /// submeshTriangles is indexed by the renderer's material slot (null: nothing to draw).
         /// </summary>
-        private CachedScrollingMesh GetOrCreateScrollingMesh(MeshRenderer renderer, Mesh mesh)
+        private CachedScrollingMesh GetOrCreateScrollingMesh(MeshRenderer renderer, Mesh mesh, int frameCount)
         {
             if (mesh == null) return null;
             bool batched = renderer.isPartOfStaticBatch;
             int cacheId = batched ? renderer.GetInstanceID() : mesh.GetInstanceID();
-            if (cachedScrollingMeshes.TryGetValue(cacheId, out var cached))
-                return cached;
+            int meshId = mesh.GetInstanceID();
+            if (cachedScrollingMeshes.TryGetValue(cacheId, out var cached) && cached.meshId == meshId && cached.batched == batched)
+            {
+                cached.usedFrame = frameCount;
+                // A mesh may be rewritten in place: read again now and then, one a frame. A static
+                // batch's vertices never are, and each read copies the whole batch.
+                bool readAgain = (!batched || cached.empty) && scrollingRereadFrame != frameCount &&
+                                 frameCount - cached.readFrame > configRendererCacheDuration.Value;
+                if (!readAgain)
+                    return cached.empty ? null : cached;
+                scrollingRereadFrame = frameCount;
+            }
+            cached = new CachedScrollingMesh { meshId = meshId, batched = batched, empty = true, readFrame = frameCount, usedFrame = frameCount };
+            cachedScrollingMeshes[cacheId] = cached;
 
             int subStart = 0, subEnd = mesh.subMeshCount;
             if (batched)
@@ -990,10 +998,7 @@ namespace UnityRemix
                 subStart = renderer.subMeshStartIndex;
                 subEnd = Math.Min(subStart + (materials != null ? materials.Length : 0), mesh.subMeshCount);
                 if (subStart >= subEnd)
-                {
-                    cachedScrollingMeshes[cacheId] = null;
                     return null;
-                }
             }
 
             Vector3[] vertices = null;
@@ -1040,10 +1045,7 @@ namespace UnityRemix
 
             int[] firstTris = submeshTriangles.Find(t => t != null);
             if (vertices == null || vertices.Length == 0 || firstTris == null)
-            {
-                cachedScrollingMeshes[cacheId] = null;
                 return null;
-            }
 
             if (uvs == null || uvs.Length != vertices.Length)
                 uvs = new Vector2[vertices.Length];
@@ -1090,17 +1092,26 @@ namespace UnityRemix
                 vertices = cv; normals = cn; uvs = cu; colors = cc;
             }
 
-            cached = new CachedScrollingMesh
-            {
-                vertices = vertices,
-                normals = normals,
-                baseUVs = uvs,
-                colors = colors,
-                submeshTriangles = submeshTriangles
-            };
-
-            cachedScrollingMeshes[cacheId] = cached;
+            cached.vertices = vertices;
+            cached.normals = normals;
+            cached.baseUVs = uvs;
+            cached.colors = colors;
+            cached.submeshTriangles = submeshTriangles;
+            cached.empty = false;
             return cached;
+        }
+
+        private int scrollingRereadFrame = -1;
+
+        private void DropUnusedScrollingMeshes(int frameCount)
+        {
+            List<int> unused = null;
+            foreach (var entry in cachedScrollingMeshes)
+                if (frameCount - entry.Value.usedFrame > 2 * configRendererCacheDuration.Value)
+                    (unused ?? (unused = new List<int>())).Add(entry.Key);
+            if (unused != null)
+                foreach (int id in unused)
+                    cachedScrollingMeshes.Remove(id);
         }
 
         /// <summary>
@@ -1108,7 +1119,7 @@ namespace UnityRemix
         /// </summary>
         private void CaptureScrollingMesh(MeshRenderer renderer, Mesh mesh, FrameState state, int frameCount)
         {
-            var cachedMesh = GetOrCreateScrollingMesh(renderer, mesh);
+            var cachedMesh = GetOrCreateScrollingMesh(renderer, mesh, frameCount);
             if (cachedMesh == null)
                 return;
 

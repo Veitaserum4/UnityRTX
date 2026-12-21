@@ -119,17 +119,7 @@ namespace UnityRemix
 
             // Periodically prune destroyed particle systems
             if (frameCount % 180 == 0)
-            {
-                for (int d = trackedParticleSystems.Count - 1; d >= 0; d--)
-                {
-                    var t = trackedParticleSystems[d];
-                    if (t.renderer == null || t.system == null)
-                    {
-                        trackedParticleSystemIds.Remove(t.id);
-                        trackedParticleSystems.RemoveAt(d);
-                    }
-                }
-            }
+                PruneParticleSystems();
 
             int totalTracked = trackedParticleSystems.Count;
             int activeCount = 0;
@@ -1782,6 +1772,32 @@ namespace UnityRemix
             }
         }
 
+        private void PruneParticleSystems()
+        {
+            for (int d = trackedParticleSystems.Count - 1; d >= 0; d--)
+            {
+                var t = trackedParticleSystems[d];
+                if (t.renderer == null || t.system == null)
+                {
+                    trackedParticleSystemIds.Remove(t.id);
+                    trackedParticleSystems.RemoveAt(d);
+                }
+            }
+        }
+
+        private void PruneTrailRenderers()
+        {
+            for (int d = trackedTrailRenderers.Count - 1; d >= 0; d--)
+            {
+                var t = trackedTrailRenderers[d];
+                if (t.renderer == null)
+                {
+                    trackedTrailRendererIds.Remove(t.id);
+                    trackedTrailRenderers.RemoveAt(d);
+                }
+            }
+        }
+
         /// <summary>
         /// Capture active TrailRenderer ribbons (bullets, gibs, blood trails, projectiles) using BakeMesh.
         /// </summary>
@@ -1832,17 +1848,7 @@ namespace UnityRemix
 
             // Periodically prune destroyed trail renderers
             if (frameCount % 180 == 0)
-            {
-                for (int d = trackedTrailRenderers.Count - 1; d >= 0; d--)
-                {
-                    var t = trackedTrailRenderers[d];
-                    if (t.renderer == null)
-                    {
-                        trackedTrailRendererIds.Remove(t.id);
-                        trackedTrailRenderers.RemoveAt(d);
-                    }
-                }
-            }
+                PruneTrailRenderers();
 
             if (trackedTrailRenderers.Count == 0)
                 return;
