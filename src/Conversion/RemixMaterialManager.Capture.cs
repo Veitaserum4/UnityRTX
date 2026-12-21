@@ -690,6 +690,20 @@ namespace UnityRemix
                     if (material.HasProperty("_EmissiveTex"))
                         hasEmissiveTex = material.GetTexture("_EmissiveTex") != null;
 
+                    // Emissive with _UseAlbedoAsEmissive on: the shader glows its tinted albedo and
+                    // leaves _EmissiveTex out (ULTRAKILL's opaque lava has a plain white one).
+                    bool albedoEmission = material.IsKeywordEnabled("EMISSIVE") && albedoTex != null &&
+                        material.HasProperty("_UseAlbedoAsEmissive") && material.GetFloat("_UseAlbedoAsEmissive") > 0.5f;
+                    if (albedoEmission && hasEmissiveTex)
+                    {
+                        hasEmissiveTex = false;
+                        emissiveToggle = true;
+                    }
+                    else
+                    {
+                        albedoEmission = false;
+                    }
+
                     // The EMISSIVE keyword without a glow map, the albedo or a mask: _EmissiveTex's
                     // default (white) glows _EmissiveColor x _EmissiveIntensity over the whole
                     // surface, its shape the albedo's alpha (a lightning bolt). The material's
@@ -704,6 +718,11 @@ namespace UnityRemix
                     {
                         Color defaultCol = material.HasProperty("_EmissiveColor") ? material.GetColor("_EmissiveColor") : Color.black;
                         matData.emissiveColor = mpbEmissiveColor ?? (mpbColor.HasValue ? mpbColor.Value : defaultCol);
+                        if (albedoEmission)
+                        {
+                            Color tint = mpbColor ?? (material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white);
+                            matData.emissiveColor = (mpbEmissiveColor ?? defaultCol) * tint;
+                        }
                         
                         if (mpbEmissiveIntensity.HasValue)
                             matData.emissiveIntensity = mpbEmissiveIntensity.Value;
