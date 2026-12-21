@@ -36,8 +36,8 @@ namespace UnityRemix.Games.Ultrakill
             UltrakillSandboxSky.Apply(harmony, Logger);
         }
 
-        public override bool GetOriginalGeometry(Renderer renderer, out Mesh mesh, out Material[] materials) =>
-            UltrakillStaticOptimizer.TryGetOriginal(renderer, out mesh, out materials);
+        public override bool GetOriginalGeometry(Renderer renderer, out Mesh mesh, out Material[] materials, out int firstSubMesh) =>
+            UltrakillStaticOptimizer.TryGetOriginal(renderer, out mesh, out materials, out firstSubMesh);
 
         // Weapons and arms are drawn by the main camera's "HUD Camera" child, at the weapon FOV.
         private Camera worldCamera, hudCamera;

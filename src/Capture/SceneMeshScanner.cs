@@ -143,6 +143,9 @@ namespace UnityRemix
 
         // Mesh handle dedup: same geometry → same Remix handle
         private readonly Dictionary<ulong, IntPtr> meshHandles = new Dictionary<ulong, IntPtr>();
+        // Render thread; forgotten with the scene's instances.
+        private readonly HashSet<ulong> failedMeshHashes = new HashSet<ulong>();
+        private int failedMeshGeneration;
 
         // Diagnostics (LookAtDiagnostics): what each renderer was scanned as, formatted when asked
         // (a level scans thousands). Main thread.
@@ -704,6 +707,18 @@ namespace UnityRemix
                             continue;
                         }
 
+                        // 1b. Inactive, and the checks below would leave it out for that (4, 5):
+                        // most of a level is rooms switched off. Every eighth frame it takes
+                        // them all, for the staggered ones.
+                        const InstanceFlags knownInactive = InstanceFlags.WasInactive | InstanceFlags.AncestorDisabled;
+                        if (((i + frameCount) & 7) != 0 &&
+                            ((instance.Flags & InstanceFlags.SeenActive) == 0 || (instance.Flags & knownInactive) == knownInactive) &&
+                            !refObj.GameObject.activeInHierarchy)
+                        {
+                            culledInactive++;
+                            continue;
+                        }
+
                         // 2. Disabled renderer component (e.g. invisible brushes, disabled lights/props)
                         if (!renderer.enabled || IsRenderingOff(renderer) ||
                             ((instance.Flags & InstanceFlags.LightShaft) != 0 && LightShafts.Active))
@@ -734,7 +749,7 @@ namespace UnityRemix
                             int nowMeshId = nowMesh != null ? nowMesh.GetInstanceID() : 0;
                             int nowMaterialId = nowMaterial != null ? nowMaterial.GetInstanceID() : 0;
                             if ((nowMeshId != refObj.MeshId || nowMaterialId != refObj.MaterialId) &&
-                                Games.GameProfiles.GetOriginalGeometry(renderer, out _, out _))
+                                Games.GameProfiles.GetOriginalGeometry(renderer, out _, out _, out _))
                             {
                                 // The game rewrote it for its own batching (GameProfile.GetOriginalGeometry):
                                 // the scan draws the original, as it read it; the new ids are noted.
@@ -1176,7 +1191,7 @@ int queued = 0;
                 // A renderer the game rewrote for its own batching: its original mesh and
                 // materials (GameProfile.GetOriginalGeometry), an ordinary mesh at its transform.
                 var rendererMaterials = renderer.sharedMaterials;
-                bool restored = Games.GameProfiles.GetOriginalGeometry(renderer, out var originalMesh, out var originalMaterials);
+                bool restored = Games.GameProfiles.GetOriginalGeometry(renderer, out var originalMesh, out var originalMaterials, out int originalSubMesh);
                 if (restored)
                 {
                     mesh = originalMesh;
@@ -1186,7 +1201,10 @@ int queued = 0;
                 // Unity's static batching merges renderers into a single "Combined Mesh" with
                 // pre-transformed world-space vertices. Each renderer owns a slice of submeshes
                 // at [subMeshStartIndex .. subMeshStartIndex + sharedMaterials.Length).
-                bool isCombinedMesh = !restored && mesh.name != null && mesh.name.StartsWith("Combined Mesh");
+                bool isCombinedMesh = restored
+                    ? originalSubMesh >= 0
+                    : mesh.name != null && mesh.name.StartsWith("Combined Mesh");
+                int batchSubMesh = !isCombinedMesh ? 0 : restored ? originalSubMesh : renderer.subMeshStartIndex;
 
                 // Skip dynamic entities (enemies, spawn effects, seasonal hats, player, projectiles)
                 // SceneMeshScanner is strictly for static level geometry; dynamic objects are captured per-frame.
@@ -1297,7 +1315,7 @@ int queued = 0;
                 int subEnd = mesh.subMeshCount;
                 if (isCombinedMesh)
                 {
-                    subStart = renderer.subMeshStartIndex;
+                    subStart = batchSubMesh;
                     subEnd = Math.Min(subStart + (materials != null ? materials.Length : 0), mesh.subMeshCount);
                     if (subStart >= subEnd)
                         continue;
@@ -1412,7 +1430,7 @@ int queued = 0;
                 // same rock thousands of times); each keeps its own instance. Combined static-batch
                 // meshes hold per-renderer world-space slices: one mesh per object.
                 ulong meshHash = isCombinedMesh
-                    ? GenerateInstanceMeshHash(mesh, filter.transform, renderer)
+                    ? GenerateInstanceMeshHash(mesh, filter.transform, renderer, batchSubMesh)
                     : GenerateSharedMeshHash(mesh, vertices, surfaces, surfaceMaterials, objectUp, AnyTopVariant(surfaces), objectScale,
                                              meshHashInputs, materialHashInputs);
                 var dedupeKey = StaticGeometryDedupe.BuildKey(renderer, mesh);
@@ -1582,6 +1600,13 @@ int queued = 0;
 
             if (meshHandles.TryGetValue(data.MeshHash, out IntPtr existing))
                 return existing;
+            if (failedMeshGeneration != Volatile.Read(ref clearGeneration))
+            {
+                failedMeshGeneration = Volatile.Read(ref clearGeneration);
+                failedMeshHashes.Clear();
+            }
+            if (failedMeshHashes.Contains(data.MeshHash))
+                return IntPtr.Zero;
 
             var verts = data.Vertices;
             var norms = data.Normals;
@@ -1800,7 +1825,9 @@ int queued = 0;
 
                 if (result != RemixAPI.remixapi_ErrorCode.REMIXAPI_ERROR_CODE_SUCCESS)
                 {
-                    logger.LogError($"Failed to create scanned mesh 0x{data.MeshHash:X16}: {result}");
+                    // Refused once, refused for each object sharing it: a large one costs its copy.
+                    failedMeshHashes.Add(data.MeshHash);
+                    logger.LogError($"Failed to create scanned mesh 0x{data.MeshHash:X16}: {result} ({verts.Length} vertices, {surfacesArray.Length} surfaces)");
                     return IntPtr.Zero;
                 }
                 meshConverter.SetBakeable(handle, bakeable);
@@ -1937,7 +1964,7 @@ int queued = 0;
 
         private static readonly string[] SharedHashColorProps = { "_Color", "_BaseColor", "_Tint" };
 
-        private static ulong GenerateInstanceMeshHash(Mesh mesh, Transform transform, Renderer renderer)
+        private static ulong GenerateInstanceMeshHash(Mesh mesh, Transform transform, Renderer renderer, int firstSubMesh)
         {
             ulong hash = 14695981039346656037UL; // FNV offset basis
 
@@ -1949,7 +1976,7 @@ int queued = 0;
             // the same name at the same place in the hierarchy (two root "Cube"s in one static
             // batch) shared one Remix mesh, the second drawing the first's slice (ULTRAKILL 0-1's
             // missing end-room floor).
-            hash ^= (ulong)(uint)(renderer is MeshRenderer meshRenderer ? meshRenderer.subMeshStartIndex : 0);
+            hash ^= (ulong)(uint)firstSubMesh;
             hash *= 1099511628211UL;
             Vector3 centre = renderer.bounds.center;
             hash ^= (ulong)(uint)Mathf.RoundToInt(centre.x * 100f);

@@ -302,12 +302,14 @@ namespace UnityRemix.Games
             return scale;
         }
 
-        public static bool GetOriginalGeometry(Renderer renderer, out Mesh mesh, out Material[] materials)
+        public static bool GetOriginalGeometry(Renderer renderer, out Mesh mesh, out Material[] materials, out int firstSubMesh)
         {
             bool found = false;
             Mesh foundMesh = null;
             Material[] foundMaterials = null;
-            Run(nameof(GetOriginalGeometry), p => found = p.GetOriginalGeometry(renderer, out foundMesh, out foundMaterials));
+            int foundSubMesh = -1;
+            Run(nameof(GetOriginalGeometry), p => found = p.GetOriginalGeometry(renderer, out foundMesh, out foundMaterials, out foundSubMesh));
+            firstSubMesh = foundSubMesh;
             mesh = foundMesh;
             materials = foundMaterials;
             return found && foundMesh != null;

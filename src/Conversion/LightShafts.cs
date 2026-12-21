@@ -251,8 +251,12 @@ namespace UnityRemix
             var filter = renderer.GetComponent<MeshFilter>();
             var mesh = filter != null ? filter.sharedMesh : null;
             int subMesh = -1;
-            if (Games.GameProfiles.GetOriginalGeometry(renderer, out var original, out _))
+            if (Games.GameProfiles.GetOriginalGeometry(renderer, out var original, out _, out int originalSubMesh))
+            {
                 mesh = original;
+                subMesh = originalSubMesh;
+                world = originalSubMesh >= 0;
+            }
             else if (renderer.isPartOfStaticBatch && renderer is MeshRenderer meshRenderer)
             {
                 subMesh = meshRenderer.subMeshStartIndex;

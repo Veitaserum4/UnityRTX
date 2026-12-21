@@ -307,8 +307,11 @@ namespace UnityRemix.Games
         // a combined mesh, its materials an atlas material the converter cannot read): the mesh
         // and materials it had before, drawn at its own transform. False: as it is. Asked when
         // the scene scan reads the renderer.
-        public virtual bool GetOriginalGeometry(Renderer renderer, out Mesh mesh, out Material[] materials)
+        // firstSubMesh: the mesh is itself a Unity static batch's combined mesh (world space), the
+        // renderer's part its submeshes from this one, one a material; -1: the whole mesh.
+        public virtual bool GetOriginalGeometry(Renderer renderer, out Mesh mesh, out Material[] materials, out int firstSubMesh)
         {
+            firstSubMesh = -1;
             mesh = null;
             materials = null;
             return false;

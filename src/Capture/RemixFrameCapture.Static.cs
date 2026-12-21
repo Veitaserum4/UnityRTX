@@ -244,6 +244,8 @@ namespace UnityRemix
                 RefreshRendererCache(frameCount);
             }
             TrackSpawnedObjects();
+            if (snapshotsStale && snapshotsRead)
+                RefreshRendererSnapshots();
 
             // Get camera
             Camera mainCam = cameraHandler.GetPreferredCamera();
@@ -327,9 +329,30 @@ namespace UnityRemix
             bool useDistCulling = configUseDistanceCulling.Value;
             bool useVisCulling = configUseVisibilityCulling.Value;
 
-            foreach (var renderer in cachedRenderers)
+            var scanner = SceneMeshScanner.Current;
+            int leftToScan = 0;
+            for (int ri = 0; ri < frameRenderers.Count; ri++)
             {
-                if (renderer == null || !renderer.enabled || SceneMeshScanner.IsRenderingOff(renderer))
+                var renderer = frameRenderers[ri];
+                if (renderer == null)
+                    continue;
+                // First what a large level has most of: its static batches' slices, which the scan
+                // draws once it has read them, and rooms switched off.
+                if (cachedStaticInfo.TryGetValue(renderer.GetInstanceID(), out var known))
+                {
+                    if (known.isPartOfStaticBatch && scanner != null && !scrollingRendererIds.Contains(known.rendererId) &&
+                        scanner.HasScanned(known.filter))
+                    {
+                        LightShafts.IsShaft(renderer); // noted as met: LightShafts.Capture draws it
+                        scanOwnedRenderers.Add(known.rendererId);
+                        frameRenderers[ri] = null;
+                        leftToScan++;
+                        continue;
+                    }
+                    if (known.gameObject != null && !known.gameObject.activeInHierarchy)
+                        continue;
+                }
+                if (!renderer.enabled || SceneMeshScanner.IsRenderingOff(renderer))
                     continue;
                 // Drawn as a volume instead (LightShafts).
                 if (LightShafts.Active && LightShafts.IsShaft(renderer))
@@ -888,6 +911,9 @@ namespace UnityRemix
                 }
             }
             
+            if (leftToScan > 0)
+                frameRenderers.RemoveAll(r => r == null);
+
             // Periodic tracking
             if (configDebugLogInterval.Value > 0 && staticCaptureCount % 300 == 1)
             {

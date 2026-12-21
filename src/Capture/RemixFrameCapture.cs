@@ -41,6 +41,10 @@ namespace UnityRemix
         
         // Renderer caching
         private List<MeshRenderer> cachedRenderers = new List<MeshRenderer>();
+        // Those CaptureStaticMeshes looks at each frame: the cached ones less those left to the
+        // scene scan for good (a static batch's slice it has read), most of a large level.
+        private readonly List<MeshRenderer> frameRenderers = new List<MeshRenderer>();
+        private readonly HashSet<int> scanOwnedRenderers = new HashSet<int>();
         private List<SkinnedMeshRenderer> cachedSkinnedRenderers = new List<SkinnedMeshRenderer>();
         private readonly HashSet<int> cachedRendererIds = new HashSet<int>();
         private readonly HashSet<int> cachedSkinnedRendererIds = new HashSet<int>();
@@ -202,7 +206,18 @@ namespace UnityRemix
         /// <summary>
         /// Current renderer snapshots. Safe to read from any thread.
         /// </summary>
-        public RendererSnapshot[] RendererSnapshots => Volatile.Read(ref _rendererSnapshots);
+        public RendererSnapshot[] RendererSnapshots
+        {
+            get
+            {
+                snapshotsRead = true;
+                return Volatile.Read(ref _rendererSnapshots);
+            }
+        }
+        // Built only once a panel reads them, and again after each sweep it reads them in: every
+        // renderer's name, in a level of thousands.
+        private volatile bool snapshotsRead;
+        private bool snapshotsStale;
         
         /// <summary>
         /// Set whether a layer is disabled by the user.
@@ -480,7 +495,7 @@ namespace UnityRemix
                 return true;
             int id = renderer.GetInstanceID();
             if (!restoredRenderers.TryGetValue(id, out bool restored))
-                restoredRenderers[id] = restored = Games.GameProfiles.GetOriginalGeometry(renderer, out _, out _);
+                restoredRenderers[id] = restored = Games.GameProfiles.GetOriginalGeometry(renderer, out _, out _, out _);
             return restored;
         }
 
@@ -1169,6 +1184,8 @@ namespace UnityRemix
             lastCameraTrackFrame = -100;
             lastTrackedCamera = null;
             cachedRenderers.Clear();
+            frameRenderers.Clear();
+            scanOwnedRenderers.Clear();
             cachedSkinnedRenderers.Clear();
             cachedRendererIds.Clear();
             cachedSkinnedRendererIds.Clear();
@@ -1222,6 +1239,7 @@ namespace UnityRemix
         private void RefreshRendererCache(int frameCount)
         {
             cachedRenderers.Clear();
+            frameRenderers.Clear();
             cachedSkinnedRenderers.Clear();
             cachedRendererIds.Clear();
             cachedSkinnedRendererIds.Clear();
@@ -1306,7 +1324,7 @@ namespace UnityRemix
 
             }
             
-            RefreshRendererSnapshots();
+            snapshotsStale = true;
         }
 
         // Diagnostics (LookAtDiagnostics): the nearest tracked renderer this capture would draw
@@ -1335,6 +1353,13 @@ namespace UnityRemix
 
         private void TrackMeshRenderer(MeshRenderer r)
         {
+            // Still the scene scan's (a swapped mesh leaves its static batch): nothing to ask again.
+            if (r != null && scanOwnedRenderers.Contains(r.GetInstanceID()) && r.isPartOfStaticBatch)
+            {
+                if (cachedRendererIds.Add(r.GetInstanceID()))
+                    cachedRenderers.Add(r);
+                return;
+            }
             if (r == null || SceneMeshScanner.IsRendererInvisible(r) || !cachedRendererIds.Add(r.GetInstanceID()))
                 return;
             if (RemixScrollingTextureDetector.IsScrollingRenderer(r))
@@ -1343,6 +1368,7 @@ namespace UnityRemix
                 cachedScrollingRenderers.Add(r);
             }
             cachedRenderers.Add(r);
+            frameRenderers.Add(r);
             GetOrCreateStaticInfo(r);
         }
 
@@ -1424,6 +1450,8 @@ namespace UnityRemix
         /// </summary>
         private void RefreshRendererSnapshots()
         {
+            snapshotsStale = false;
+            snapshotsRead = false;
             // Build per-renderer snapshots
             var renderers = new List<RendererSnapshot>();
             // Track counts per layer: [layer] -> (static, skinned)
@@ -1514,6 +1542,7 @@ namespace UnityRemix
                 if (r != null && !SceneMeshScanner.IsRendererInvisible(r) && cachedRendererIds.Add(r.GetInstanceID()))
                 {
                     cachedRenderers.Add(r);
+                    frameRenderers.Add(r);
                     GetOrCreateStaticInfo(r);
                 }
             }

@@ -18,11 +18,14 @@ namespace UnityRemix.Games.Ultrakill
     /// clones the room again from its hidden original: a clone of a rewritten renderer drew the
     /// atlas (an electricity box in 2-2). The original mesh and materials are recorded before
     /// the rewrite, by the combined mesh and first submesh, which a clone keeps.
+    /// Most of Fraud's originals are slices of Unity's own static batches (a combined mesh of
+    /// 64,000 vertices and up to 1,500 submeshes): their first submesh is recorded too. Read as
+    /// a whole mesh, one was gigabytes, refused by OpenRemix after 160 ms of copying.
     /// </summary>
     internal static class UltrakillStaticOptimizer
     {
-        private static readonly Dictionary<(int mesh, int subMesh), (Mesh mesh, Material[] materials)> originals =
-            new Dictionary<(int, int), (Mesh, Material[])>();
+        private static readonly Dictionary<(int mesh, int subMesh), (Mesh mesh, Material[] materials, int firstSubMesh)> originals =
+            new Dictionary<(int, int), (Mesh, Material[], int)>();
         private static FieldInfo renderersField, dataField, bakedMeshesField, meshIndicesField, firstSubMeshField;
         private static ManualLogSource log;
 
@@ -79,7 +82,8 @@ namespace UnityRemix.Games.Ultrakill
                     var baked = index >= 0 && index < meshes.Count ? meshes[index] as Mesh : null;
                     if (baked == null)
                         continue;
-                    originals[(baked.GetInstanceID(), Convert.ToInt32(firstSubMeshes[i]))] = (filter.sharedMesh, renderer.sharedMaterials);
+                    originals[(baked.GetInstanceID(), Convert.ToInt32(firstSubMeshes[i]))] = 
+                        (filter.sharedMesh, renderer.sharedMaterials, renderer.isPartOfStaticBatch ? renderer.subMeshStartIndex : -1);
                 }
                 if (VerboseLog.On)
                     log?.LogInfo($"[UltrakillStaticOptimizer] recorded {originals.Count} of {renderers.Count} renderers before the rewrite");
@@ -91,8 +95,9 @@ namespace UnityRemix.Games.Ultrakill
         }
 
         /// <summary>A rewritten renderer's (or its clone's) mesh and materials before the rewrite.</summary>
-        public static bool TryGetOriginal(Renderer renderer, out Mesh mesh, out Material[] materials)
+        public static bool TryGetOriginal(Renderer renderer, out Mesh mesh, out Material[] materials, out int firstSubMesh)
         {
+            firstSubMesh = -1;
             mesh = null;
             materials = null;
             if (originals.Count == 0 || !(renderer is MeshRenderer meshRenderer))
@@ -104,6 +109,7 @@ namespace UnityRemix.Games.Ultrakill
                 return false;
             mesh = original.mesh;
             materials = original.materials;
+            firstSubMesh = original.firstSubMesh;
             return true;
         }
     }
