@@ -82,6 +82,14 @@ namespace UnityRemix
         private readonly Vector3[] graphicCorners = new Vector3[4];
         private readonly HashSet<int> loggedWeaponScreens = new HashSet<int>();
         private int loggedWorldScreenGraphics;
+        // A graphic that a later opaque image of its canvas covers whole is hidden in the game by
+        // painting order alone (a shop page drawn over the menu it opens from, which stays
+        // active). Path traced, the UI's stacked sheets let it show through, so it is not drawn.
+        private readonly List<bool> coveredGraphics = new List<bool>();
+        private readonly List<Rect> coverBoxes = new List<Rect>();
+        // Per texture: no transparent texels inside its outermost ring (UI textures are not
+        // readable: read back once, at 32 x 32).
+        private readonly Dictionary<int, bool> opaqueUiTextures = new Dictionary<int, bool>();
 
         // Root world-space canvases in the level (not on a camera), refreshed every 30 frames.
         private readonly List<Canvas> worldCanvases = new List<Canvas>();
@@ -358,8 +366,10 @@ namespace UnityRemix
 
                 // Only canvases on the UI layer are also drawn by the overlay's UI cameras.
                 bool cull = cullScreens && canvas.gameObject.layer == uiLayer;
+                FindCoveredGraphics(canvas, worldCanvasGraphics);
                 for (int i = 0; i < worldCanvasGraphics.Count; i++)
-                    CaptureCanvasGraphic(state, worldCanvasGraphics[i], mainCam, frameCount,
+                    if (!coveredGraphics[i])
+                        CaptureCanvasGraphic(state, worldCanvasGraphics[i], mainCam, frameCount,
                                          onViewModel: (viewModelLayers & (1 << canvas.gameObject.layer)) != 0, cull: cull);
             }
         }
@@ -439,6 +449,112 @@ namespace UnityRemix
             box.layer = layer;
             placed.Add(box);
             return layer;
+        }
+
+        // coveredGraphics[i]: graphics[i] lies wholly inside an opaque image painted after it.
+        private void FindCoveredGraphics(Canvas canvas, List<Graphic> graphics)
+        {
+            coveredGraphics.Clear();
+            coverBoxes.Clear();
+            for (int i = 0; i < graphics.Count; i++)
+                coveredGraphics.Add(false);
+            var canvasTransform = canvas.transform;
+            for (int i = graphics.Count - 1; i >= 0; i--)
+            {
+                var g = graphics[i];
+                // A nested canvas sorts on its own: its graphics neither cover nor are covered.
+                if (g == null || !g.enabled || !g.gameObject.activeInHierarchy || g.canvas != canvas)
+                    continue;
+                g.rectTransform.GetWorldCorners(graphicCorners);
+                float xMin = float.MaxValue, yMin = float.MaxValue, xMax = float.MinValue, yMax = float.MinValue;
+                for (int c = 0; c < 4; c++)
+                {
+                    Vector3 p = canvasTransform.InverseTransformPoint(graphicCorners[c]);
+                    graphicCorners[c] = p;
+                    xMin = Mathf.Min(xMin, p.x); xMax = Mathf.Max(xMax, p.x);
+                    yMin = Mathf.Min(yMin, p.y); yMax = Mathf.Max(yMax, p.y);
+                }
+                bool covered = false;
+                for (int c = 0; c < coverBoxes.Count && !covered; c++)
+                {
+                    var o = coverBoxes[c];
+                    // Within half a canvas unit: a page lies flush over the buttons it hides.
+                    covered = o.xMin - 0.5f <= xMin && o.yMin - 0.5f <= yMin && o.xMax + 0.5f >= xMax && o.yMax + 0.5f >= yMax;
+                }
+                if (covered)
+                {
+                    coveredGraphics[i] = true;
+                    continue;
+                }
+                // Its box is the image only unrotated on the canvas (corners: bottom left, top
+                // left, top right, bottom right).
+                const float eps = 0.01f;
+                bool axisAligned = Mathf.Abs(graphicCorners[0].x - graphicCorners[1].x) < eps &&
+                                   Mathf.Abs(graphicCorners[1].y - graphicCorners[2].y) < eps;
+                if (axisAligned && xMax - xMin > eps && yMax - yMin > eps && IsOpaqueCover(g))
+                    coverBoxes.Add(Rect.MinMaxRect(xMin, yMin, xMax, yMax));
+            }
+        }
+
+        // An image that paints every pixel of its rectangle opaque.
+        private bool IsOpaqueCover(Graphic g)
+        {
+            if (!(g is Image img))
+                return false;
+            var sprite = img.overrideSprite;
+            if (sprite == null || sprite.packed)
+                return false;
+            if (img.type == Image.Type.Filled || (img.type == Image.Type.Sliced && !img.fillCenter) || img.preserveAspect)
+                return false;
+            var cr = g.canvasRenderer;
+            if (cr == null || cr.hasRectClipping || (cr.cull && !culledWeaponScreens.Contains(cr)))
+                return false;
+            if (g.color.a * UnityCompat.GetInheritedAlpha(cr) < 0.995f)
+                return false;
+            // Stencil-masked (its material named "Stencil Id: ..."), or another shader.
+            var mat = g.materialForRendering;
+            if (mat == null || mat.shader == null || mat.shader.name != "UI/Default" || mat.name.StartsWith("Stencil", StringComparison.Ordinal))
+                return false;
+            var tex = sprite.texture;
+            if (tex == null || sprite.rect.width != tex.width || sprite.rect.height != tex.height)
+                return false; // a region of an atlas
+            return IsOpaqueUiTexture(tex);
+        }
+
+        private bool IsOpaqueUiTexture(Texture2D tex)
+        {
+            int id = tex.GetInstanceID();
+            if (opaqueUiTextures.TryGetValue(id, out bool opaque))
+                return opaque;
+            const int n = 32;
+            var rt = RenderTexture.GetTemporary(n, n, 0, RenderTextureFormat.ARGB32);
+            var previous = RenderTexture.active;
+            Graphics.Blit(tex, rt);
+            RenderTexture.active = rt;
+            var read = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            read.ReadPixels(new Rect(0, 0, n, n), 0, 0);
+            read.Apply(false);
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(rt);
+            var px = read.GetPixels32();
+            UnityEngine.Object.Destroy(read);
+            // The outer ring is a rounded corner or an edge's antialiasing.
+            opaque = true;
+            for (int y = 1; y < n - 1 && opaque; y++)
+                for (int x = 1; x < n - 1 && opaque; x++)
+                    opaque = px[y * n + x].a >= 250;
+            opaqueUiTextures[id] = opaque;
+            if (VerboseLog.On)
+                logger.LogInfo($"[WorldScreen] texture '{tex.name}' {(opaque ? "covers" : "does not cover")} what is under it");
+            return opaque;
+        }
+
+        private static string GraphicPath(Transform t)
+        {
+            string path = t.name;
+            for (var p = t.parent; p != null && p.GetComponent<Canvas>() == null; p = p.parent)
+                path = p.name + "/" + path;
+            return path;
         }
 
         private void CaptureCanvasGraphic(FrameState state, Graphic g, Camera mainCam, int frameCount, bool onViewModel, bool cull)
@@ -635,7 +751,9 @@ namespace UnityRemix
                                $"canvas '{canvas.name}' ({canvas.renderMode}, layer {LayerMask.LayerToName(g.gameObject.layer)}): " +
                                $"{size.x:F3} x {size.y:F3} m, {Vector3.Distance(mainCam.transform.position, rect.position):F3} m from the camera, " +
                                $"facing dot {Vector3.Dot((mainCam.transform.position - rect.position).normalized, rect.forward):F2}, mirrored {facing != rect.forward}, layer {layer}, " +
-                               $"texture {(shownTex != null ? $"'{shownTex.name}' ({shownTex.GetType().Name})" : "none")}");
+                               $"texture {(shownTex != null ? $"'{shownTex.name}' ({shownTex.GetType().Name}{(shownTex is Texture2D t2 ? $", {t2.format}" : "")})" : "none")}, " +
+                               $"alpha {col.a:F2} (colour {g.color.a:F2}), material '{mat.name}' shader '{(mat.shader != null ? mat.shader.name : "-")}', " +
+                               $"sibling {rect.GetSiblingIndex()} of '{(rect.parent != null ? rect.parent.name : "-")}' path '{GraphicPath(rect)}'");
             }
 
             state.skinned.Add(new SkinnedMeshData
