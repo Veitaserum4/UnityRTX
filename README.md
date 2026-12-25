@@ -33,10 +33,6 @@ game's folder, beside its `.exe`. It holds BepInEx 5, the plugin, `UnityRTXHostP
 OpenRemix's runtime. The `plugin` zip is the plugin alone: `netstandard2.1/` is for Unity 2022.3 and
 newer, `net472/` for Unity 2020.3 to 2021.1.
 
-Each push also builds both packages, with OpenRemix's nightly runtime (the **Windows package**
-workflow in the repository's Actions tab). `scripts/ci/package.ps1` makes the same package locally.
-To install by hand:
-
 1. Install BepInEx 5 in your Unity game
 2. Put UnityRTX in `BepInEx/plugins/UnityRTX/`:
    - `UnityRemix.dll` (the plugin)
@@ -44,7 +40,7 @@ To install by hand:
    - `openremix/` (OpenRemix's runtime: `remix.dll` and the files beside it)
 3. Launch the game
 
-Press **F12** (or Alt+X) in game for OpenRemix's settings, including the plugin's own tab.
+Press **Alt+X** (or Alt+X) in game for OpenRemix's settings, including the plugin's own tab.
 
 Games whose profile uses shader pass-through need Unity's graphics jobs off. UnityRTX turns them off in
 `<game>_Data/boot.config` (backed up as `boot.config.unityrtx-backup`); this takes effect from the
@@ -66,7 +62,7 @@ Edit `BepInEx/config/com.Unity.remix.cfg`, or use the Plugin tab in the F12 menu
 | PEAK | ✅ `src/Games/Peak/` |
 | REPO | ✅ `src/Games/Repo/` |
 | Getting Over It, White Knuckle | Default settings |
-| DUSK, Gloomwood, Risk of Rain 2 | Default settings, but the released builds don't support their Unity versions |
+| DUSK, Gloomwood, Risk of Rain 2 | Default settings, but the released builds don't support their Unity versions currently |
 
 Other Unity games run through the generic bridge without a profile. To add one, see
 [Contributing](#contributing).
