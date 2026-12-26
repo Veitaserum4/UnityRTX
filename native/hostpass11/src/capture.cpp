@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <iterator>
 
 namespace urtx {
   namespace {
@@ -52,9 +53,39 @@ namespace urtx {
     }
   } // namespace
 
+  State::State(ID3D11DeviceContext *context) {
+    context->VSGetShader(&vs, nullptr, nullptr);
+    context->PSGetShader(&ps, nullptr, nullptr);
+    context->VSGetConstantBuffers(0, UINT(std::size(vsCb)), vsCb);
+    context->PSGetConstantBuffers(0, UINT(std::size(psCb)), psCb);
+    context->PSGetShaderResources(0, UINT(std::size(psSrv)), psSrv);
+    context->PSGetSamplers(0, UINT(std::size(psSampler)), psSampler);
+    context->IAGetInputLayout(&layout);
+    context->IAGetVertexBuffers(0, UINT(std::size(vb)), vb, vbStride, vbOffset);
+    context->IAGetIndexBuffer(&ib, &ibFormat, &ibOffset);
+    context->IAGetPrimitiveTopology(&topology);
+    UINT viewports = 1;
+    context->RSGetViewports(&viewports, &viewport);
+    context->OMGetBlendState(&blend, nullptr, nullptr);
+  }
+  State::~State() {
+    auto release = [](auto &... objects) { ((objects ? void(objects->Release()) : void()), ...); };
+    release(vs, ps, layout, ib, blend);
+    for (auto *b : vsCb)
+      release(b);
+    for (auto *b : psCb)
+      release(b);
+    for (auto *v : psSrv)
+      release(v);
+    for (auto *s : psSampler)
+      release(s);
+    for (auto *b : vb)
+      release(b);
+  }
+
   void beginCapture(uint32_t tag) {
     ++counters().begins;
-    repatchContexts();
+    hookContexts();
     std::lock_guard l(lock());
     if (!g_capturing)
       g_draws.clear();
@@ -69,6 +100,14 @@ namespace urtx {
       return;
     }
     g_capturing = false;
+    // A window opens only for renderers in view: window after window without a draw means
+    // the hooks don't see Unity's.
+    constexpr uint64_t kEmptyWindows = 300;
+    static uint64_t seen = 0, empty = 0;
+    empty = counters().windowDraws == seen ? empty + 1 : 0;
+    seen = counters().windowDraws;
+    if (empty == kEmptyWindows)
+      log("no draw reached the hooks in %llu capture windows in a row", (unsigned long long)empty);
     finish(g_frame, std::move(g_draws));
     g_draws.clear();
     ++g_captures;
@@ -85,7 +124,7 @@ namespace urtx {
 
   void recordDraw(ID3D11DeviceContext *context, uint32_t indexCount, uint32_t startIndex, int32_t baseVertex,
                   uint32_t vertexCount, uint32_t startVertex, bool indexed) {
-    auto &s = state();
+    const State s(context);
     Draw d;
     d.tag = g_tag;
     d.vs = shaderOf(s.vs);
@@ -248,13 +287,10 @@ namespace urtx {
     char line[512];
     const auto &c = counters();
     std::snprintf(line, sizeof(line),
-                  "%llu captures; the last: %zu draws | events: %llu begins, %llu ends | draws in the window: %llu "
-                  "immediate, %llu other contexts | all draws: %llu immediate, %llu other contexts | hooked calls %llu, draw "
-                  "rehooks %llu | presents that waited for their frame's capture %llu, went without it %llu\n",
+                  "%llu captures; the last: %zu draws | events: %llu begins, %llu ends | draws in the window: %llu, "
+                  "all draws: %llu | presents that waited for their frame's capture %llu, went without it %llu\n",
                   (unsigned long long)g_captures, last.size(), (unsigned long long)c.begins,
-                  (unsigned long long)c.ends, (unsigned long long)c.windowImmediate, (unsigned long long)c.windowOther,
-                  (unsigned long long)c.drawsImmediate, (unsigned long long)c.drawsOther,
-                  (unsigned long long)stateCalls(), (unsigned long long)rehooks(),
+                  (unsigned long long)c.ends, (unsigned long long)c.windowDraws, (unsigned long long)c.draws,
                   (unsigned long long)g_waited, (unsigned long long)g_missed);
     out += line;
     for (const auto &d : last) {

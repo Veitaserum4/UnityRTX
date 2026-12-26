@@ -118,15 +118,20 @@ namespace urtx {
   std::vector<Draw> captureOf(int frame);
   std::string report();
 
-  // Context state the hooks track (immediate context only).
+  // What the immediate context has bound, asked of it for each recorded draw; the
+  // references are held for the State's lifetime.
   struct State {
-    ID3D11DeviceContext *context = nullptr;
-    void *vs = nullptr, *ps = nullptr;
+    explicit State(ID3D11DeviceContext *context);
+    ~State();
+    State(const State &) = delete;
+    State &operator=(const State &) = delete;
+    ID3D11VertexShader *vs = nullptr;
+    ID3D11PixelShader *ps = nullptr;
     ID3D11Buffer *vsCb[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
     ID3D11Buffer *psCb[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT] = {};
     ID3D11ShaderResourceView *psSrv[32] = {};
     ID3D11SamplerState *psSampler[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {};
-    void *layout = nullptr;
+    ID3D11InputLayout *layout = nullptr;
     ID3D11Buffer *vb[4] = {};
     UINT vbStride[4] = {}, vbOffset[4] = {};
     ID3D11Buffer *ib = nullptr;
@@ -136,7 +141,6 @@ namespace urtx {
     D3D11_VIEWPORT viewport{};
     ID3D11BlendState *blend = nullptr;
   };
-  State &state();
   std::mutex &lock();
 
   // Objects created through the hooked device (hooks.cpp).
@@ -148,11 +152,9 @@ namespace urtx {
 
   // Diagnostics: plugin events and draws the hooks saw.
   struct Counters {
-    uint64_t begins = 0, ends = 0, windowImmediate = 0, windowOther = 0, drawsImmediate = 0, drawsOther = 0;
+    uint64_t begins = 0, ends = 0, windowDraws = 0, draws = 0;
   };
   Counters &counters();
-  uint64_t stateCalls(); // every call through a hooked context slot
-  uint64_t rehooks();    // draw slots d3d11 rewrote and the hooks took back
 
   // Replay (replay.cpp): a frame's capture as OpenRemix host passes.
   bool bindRemix(HMODULE remix);
@@ -186,7 +188,7 @@ namespace urtx {
   std::string submitReport();
 
   bool install(ID3D11Device *device);
-  void repatchContexts(); // render thread: patch the context's current vtable if new
+  void hookContexts(); // render thread: hook the context again if d3d11 gave it another vtable
   void log(const char *format, ...);
 
 } // namespace urtx

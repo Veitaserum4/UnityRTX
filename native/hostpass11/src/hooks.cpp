@@ -1,7 +1,7 @@
-// Vtable hooks on Unity's D3D11 device and immediate context. The device's
-// creation calls keep what the capture needs later (shader bytecode, input
-// layouts, constant buffer contents); the context's state calls are tracked
-// on the immediate context; its draws are recorded inside a capture window.
+// Hooks on Unity's D3D11 device and immediate context. The device's creation
+// calls keep what the capture needs later (shader bytecode, input layouts,
+// constant buffer contents), as do the context's maps and updates; its draws
+// are recorded inside a capture window.
 #include "hostpass.h"
 #include <cstdarg>
 #include <cstdio>
@@ -11,7 +11,6 @@
 namespace urtx {
   namespace {
     std::mutex g_lock;
-    State g_state;
     std::unordered_map<void *, ShaderPtr> g_shaders;
     std::unordered_map<void *, std::vector<InputElement>> g_layouts;
     struct BufferShadow {
@@ -37,10 +36,8 @@ namespace urtx {
              b.data.size() <= desc.ByteWidth;
     }
 
-    // Originals by vtable and slot: the runtime implements a context's (and a
-    // device's) interface versions with more than one vtable, and a call
-    // through any of them reaches the hook, which forwards it to that vtable's
-    // own original.
+    // The device's vtables are d3d11's constant ones, patched in place: a call through any
+    // of them reaches the hook, which forwards it to that vtable's own original.
     std::unordered_map<void **, void *[64]> g_originals;
 
     // Patches vtable[index] of `object` to `hook` (once per vtable), recording the original.
@@ -60,6 +57,26 @@ namespace urtx {
       return reinterpret_cast<T>(g_originals.at(*reinterpret_cast<void ***>(self))[slot]);
     }
 
+    // The immediate context's vtable is part of the context, and d3d11 rewrites it as it
+    // goes: the draws' slots on a flush, every slot on ClearState or when multithread
+    // protection is switched. A hook written there is lost, so the context points at a
+    // table of ours instead, whose other slots jump through d3d11's as it is at the call.
+    // One per interface version (ID3D11DeviceContext to ID3D11DeviceContext4): the
+    // runtime may implement them with distinct vtables.
+    struct HookedContext {
+      void *object = nullptr;
+      void **theirs = nullptr, **ours = nullptr;
+    };
+    HookedContext g_contexts[5];
+
+    // d3d11's own function for `slot` of a hooked context.
+    template <class T> T live(void *self, unsigned slot) {
+      for (const auto &c : g_contexts)
+        if (c.object == self)
+          return reinterpret_cast<T>(c.theirs[slot]);
+      return reinterpret_cast<T>((*reinterpret_cast<void ***>(self))[slot]);
+    }
+
     // ID3D11Device slots.
     using CreateBufferFn = HRESULT(STDMETHODCALLTYPE *)(ID3D11Device *, const D3D11_BUFFER_DESC *,
                                                         const D3D11_SUBRESOURCE_DATA *, ID3D11Buffer **);
@@ -71,53 +88,25 @@ namespace urtx {
                                                              ID3D11ClassLinkage *, ID3D11PixelShader **);
 
     // ID3D11DeviceContext slots.
-    using SetBuffersFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT, ID3D11Buffer *const *);
-    using SetSrvFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT,
-                                               ID3D11ShaderResourceView *const *);
-    using SetSamplersFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT, ID3D11SamplerState *const *);
-    using SetPsFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11PixelShader *,
-                                              ID3D11ClassInstance *const *, UINT);
-    using SetVsFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11VertexShader *,
-                                              ID3D11ClassInstance *const *, UINT);
     using DrawIndexedFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT, INT);
     using DrawFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT);
     using MapFn = HRESULT(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11Resource *, UINT, D3D11_MAP, UINT,
                                                D3D11_MAPPED_SUBRESOURCE *);
     using UnmapFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11Resource *, UINT);
-    using SetLayoutFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11InputLayout *);
-    using SetVbFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT, ID3D11Buffer *const *,
-                                              const UINT *, const UINT *);
-    using SetIbFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11Buffer *, DXGI_FORMAT, UINT);
     using DrawIndexedInstancedFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT, UINT, INT, UINT);
     using DrawInstancedFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, UINT, UINT, UINT);
-    using SetTopologyFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, D3D11_PRIMITIVE_TOPOLOGY);
-    using SetViewportsFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, UINT, const D3D11_VIEWPORT *);
-    using SetBlendStateFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11BlendState *, const FLOAT[4], UINT);
     using UpdateSubresourceFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11Resource *, UINT,
                                                           const D3D11_BOX *, const void *, UINT, UINT);
-    using CopyResourceFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11Resource *, ID3D11Resource *);
 
     Counters g_counters;
-    // The immediate context's interface pointers (ID3D11DeviceContext to ID3D11DeviceContext4).
-    void *g_contexts[5] = {};
-    uint64_t g_stateCalls = 0;
-    bool immediate(ID3D11DeviceContext *c) {
-      ++g_stateCalls;
-      for (void *p : g_contexts)
-        if (p && p == c)
-          return true;
-      return false;
-    }
     // Counts a draw (diagnostics); true when it is to be recorded.
-    bool counted(ID3D11DeviceContext *c) {
-      const bool mine = immediate(c), window = capturing();
-      ++(mine ? g_counters.drawsImmediate : g_counters.drawsOther);
+    bool counted() {
+      const bool window = capturing();
+      ++g_counters.draws;
       if (window)
-        ++(mine ? g_counters.windowImmediate : g_counters.windowOther);
-      return mine && window;
+        ++g_counters.windowDraws;
+      return window;
     }
-
-    void rehookDraws(void *c);
 
     HRESULT STDMETHODCALLTYPE hCreateBuffer(ID3D11Device *d, const D3D11_BUFFER_DESC *desc,
                                             const D3D11_SUBRESOURCE_DATA *init, ID3D11Buffer **out) {
@@ -190,98 +179,9 @@ namespace urtx {
       return hr;
     }
 
-    void STDMETHODCALLTYPE hVSSetConstantBuffers(ID3D11DeviceContext *c, UINT start, UINT n, ID3D11Buffer *const *b) {
-      original<SetBuffersFn>(c, 7)(c, start, n, b);
-      rehookDraws(c);
-      if (immediate(c) && b)
-        for (UINT i = 0; i < n && start + i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i)
-          g_state.vsCb[start + i] = b[i];
-    }
-    void STDMETHODCALLTYPE hPSSetConstantBuffers(ID3D11DeviceContext *c, UINT start, UINT n, ID3D11Buffer *const *b) {
-      original<SetBuffersFn>(c, 16)(c, start, n, b);
-      rehookDraws(c);
-      if (immediate(c) && b)
-        for (UINT i = 0; i < n && start + i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i)
-          g_state.psCb[start + i] = b[i];
-    }
-    void STDMETHODCALLTYPE hPSSetShaderResources(ID3D11DeviceContext *c, UINT start, UINT n,
-                                                 ID3D11ShaderResourceView *const *v) {
-      original<SetSrvFn>(c, 8)(c, start, n, v);
-      rehookDraws(c);
-      if (immediate(c) && v)
-        for (UINT i = 0; i < n && start + i < 32; ++i)
-          g_state.psSrv[start + i] = v[i];
-    }
-    void STDMETHODCALLTYPE hPSSetSamplers(ID3D11DeviceContext *c, UINT start, UINT n, ID3D11SamplerState *const *s) {
-      original<SetSamplersFn>(c, 10)(c, start, n, s);
-      rehookDraws(c);
-      if (immediate(c) && s)
-        for (UINT i = 0; i < n && start + i < D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT; ++i)
-          g_state.psSampler[start + i] = s[i];
-    }
-    void STDMETHODCALLTYPE hPSSetShader(ID3D11DeviceContext *c, ID3D11PixelShader *s, ID3D11ClassInstance *const *ci,
-                                        UINT n) {
-      original<SetPsFn>(c, 9)(c, s, ci, n);
-      rehookDraws(c);
-      if (immediate(c))
-        g_state.ps = s;
-    }
-    void STDMETHODCALLTYPE hVSSetShader(ID3D11DeviceContext *c, ID3D11VertexShader *s,
-                                        ID3D11ClassInstance *const *ci, UINT n) {
-      original<SetVsFn>(c, 11)(c, s, ci, n);
-      rehookDraws(c);
-      if (immediate(c))
-        g_state.vs = s;
-    }
-    void STDMETHODCALLTYPE hIASetInputLayout(ID3D11DeviceContext *c, ID3D11InputLayout *l) {
-      original<SetLayoutFn>(c, 17)(c, l);
-      rehookDraws(c);
-      if (immediate(c))
-        g_state.layout = l;
-    }
-    void STDMETHODCALLTYPE hIASetVertexBuffers(ID3D11DeviceContext *c, UINT start, UINT n, ID3D11Buffer *const *b,
-                                               const UINT *strides, const UINT *offsets) {
-      original<SetVbFn>(c, 18)(c, start, n, b, strides, offsets);
-      rehookDraws(c);
-      if (immediate(c) && b)
-        for (UINT i = 0; i < n && start + i < 4; ++i) {
-          g_state.vb[start + i] = b[i];
-          g_state.vbStride[start + i] = strides ? strides[i] : 0;
-          g_state.vbOffset[start + i] = offsets ? offsets[i] : 0;
-        }
-    }
-    void STDMETHODCALLTYPE hIASetIndexBuffer(ID3D11DeviceContext *c, ID3D11Buffer *b, DXGI_FORMAT f, UINT o) {
-      original<SetIbFn>(c, 19)(c, b, f, o);
-      rehookDraws(c);
-      if (immediate(c)) {
-        g_state.ib = b;
-        g_state.ibFormat = f;
-        g_state.ibOffset = o;
-      }
-    }
-    void STDMETHODCALLTYPE hIASetPrimitiveTopology(ID3D11DeviceContext *c, D3D11_PRIMITIVE_TOPOLOGY t) {
-      original<SetTopologyFn>(c, 24)(c, t);
-      rehookDraws(c);
-      if (immediate(c))
-        g_state.topology = t;
-    }
-    void STDMETHODCALLTYPE hRSSetViewports(ID3D11DeviceContext *c, UINT n, const D3D11_VIEWPORT *v) {
-      original<SetViewportsFn>(c, 44)(c, n, v);
-      rehookDraws(c);
-      if (immediate(c) && n && v)
-        g_state.viewport = v[0];
-    }
-    void STDMETHODCALLTYPE hOMSetBlendState(ID3D11DeviceContext *c, ID3D11BlendState *b, const FLOAT factor[4],
-                                            UINT mask) {
-      original<SetBlendStateFn>(c, 35)(c, b, factor, mask);
-      rehookDraws(c);
-      if (immediate(c))
-        g_state.blend = b;
-    }
     HRESULT STDMETHODCALLTYPE hMap(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub, D3D11_MAP type, UINT flags,
                                    D3D11_MAPPED_SUBRESOURCE *mapped) {
-      HRESULT hr = original<MapFn>(c, 14)(c, r, sub, type, flags, mapped);
-      rehookDraws(c);
+      HRESULT hr = live<MapFn>(c, 14)(c, r, sub, type, flags, mapped);
       if (SUCCEEDED(hr) && mapped && type != D3D11_MAP_READ) {
         std::lock_guard l(g_lock);
         auto it = g_buffers.find(reinterpret_cast<ID3D11Buffer *>(r));
@@ -309,13 +209,11 @@ namespace urtx {
           b.mapped = nullptr;
         }
       }
-      original<UnmapFn>(c, 15)(c, r, sub);
-      rehookDraws(c);
+      live<UnmapFn>(c, 15)(c, r, sub);
     }
     void STDMETHODCALLTYPE hUpdateSubresource(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub, const D3D11_BOX *box,
                                               const void *data, UINT rowPitch, UINT depthPitch) {
-      original<UpdateSubresourceFn>(c, 48)(c, r, sub, box, data, rowPitch, depthPitch);
-      rehookDraws(c);
+      live<UpdateSubresourceFn>(c, 48)(c, r, sub, box, data, rowPitch, depthPitch);
       std::lock_guard l(g_lock);
       auto it = g_buffers.find(reinterpret_cast<ID3D11Buffer *>(r));
       if (it == g_buffers.end() || !data)
@@ -335,57 +233,68 @@ namespace urtx {
       }
     }
     void STDMETHODCALLTYPE hDrawIndexed(ID3D11DeviceContext *c, UINT count, UINT start, INT base) {
-      if (counted(c))
+      if (counted())
         recordDraw(c, count, start, base, 0, 0, true);
-      original<DrawIndexedFn>(c, 12)(c, count, start, base);
+      live<DrawIndexedFn>(c, 12)(c, count, start, base);
     }
     void STDMETHODCALLTYPE hDraw(ID3D11DeviceContext *c, UINT count, UINT start) {
-      if (counted(c))
+      if (counted())
         recordDraw(c, 0, 0, 0, count, start, false);
-      original<DrawFn>(c, 13)(c, count, start);
+      live<DrawFn>(c, 13)(c, count, start);
     }
     void STDMETHODCALLTYPE hDrawIndexedInstanced(ID3D11DeviceContext *c, UINT count, UINT instances, UINT start, INT base,
                                                  UINT startInstance) {
-      if (counted(c) && instances == 1)
+      if (counted() && instances == 1)
         recordDraw(c, count, start, base, 0, 0, true);
-      original<DrawIndexedInstancedFn>(c, 20)(c, count, instances, start, base, startInstance);
+      live<DrawIndexedInstancedFn>(c, 20)(c, count, instances, start, base, startInstance);
     }
     void STDMETHODCALLTYPE hDrawInstanced(ID3D11DeviceContext *c, UINT count, UINT instances, UINT start,
                                           UINT startInstance) {
-      if (counted(c) && instances == 1)
+      if (counted() && instances == 1)
         recordDraw(c, 0, 0, 0, count, start, false);
-      original<DrawInstancedFn>(c, 21)(c, count, instances, start, startInstance);
+      live<DrawInstancedFn>(c, 21)(c, count, instances, start, startInstance);
     }
 
-    // d3d11 rewrites the draw slots of the immediate context's (heap) vtable
-    // as state changes, switching between its own draw variants; after each
-    // state call the draw hooks go back in, forwarding to the variant d3d11
-    // just installed.
-    uint64_t g_rehooks = 0;
-    void rehookDraws(void *c) {
-      void **vtable = *reinterpret_cast<void ***>(c);
-      auto it = g_originals.find(vtable);
-      if (it == g_originals.end())
-        return;
-      static const struct { unsigned slot; void *hook; } draws[] = {
-          {12, reinterpret_cast<void *>(&hDrawIndexed)}, {13, reinterpret_cast<void *>(&hDraw)},
-          {20, reinterpret_cast<void *>(&hDrawIndexedInstanced)}, {21, reinterpret_cast<void *>(&hDrawInstanced)}};
-      for (const auto &d : draws) {
-        void *current = vtable[d.slot];
-        if (current == d.hook)
-          continue;
-        if (g_rehooks++ < 8)
-          log("d3d11 replaced draw slot %u: %p -> %p", d.slot, it->second[d.slot], current);
-        it->second[d.slot] = current;
-        DWORD old = 0;
-        VirtualProtect(&vtable[d.slot], sizeof(void *), PAGE_EXECUTE_READWRITE, &old);
-        vtable[d.slot] = d.hook;
-        VirtualProtect(&vtable[d.slot], sizeof(void *), old, &old);
+    // The table of ours for a context vtable of d3d11's (made once per vtable).
+    void **tableFor(void **theirs) {
+      static std::unordered_map<void **, void **> tables;
+      auto &ours = tables[theirs];
+      if (ours)
+        return ours;
+      // More slots than ID3D11DeviceContext4 has; the spare ones are never called.
+      constexpr size_t kSlots = 256, kThunk = 16, kPage = 4096;
+      static_assert(kSlots * sizeof(void *) <= kPage && kSlots * kThunk <= kPage);
+      auto *memory = static_cast<uint8_t *>(VirtualAlloc(nullptr, 2 * kPage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+      if (!memory)
+        return nullptr;
+      auto **table = reinterpret_cast<void **>(memory);
+      for (size_t i = 0; i < kSlots; ++i) {
+        // mov rax, &theirs[i]; jmp [rax]
+        uint8_t *thunk = memory + kPage + i * kThunk;
+        void **slot = &theirs[i];
+        thunk[0] = 0x48;
+        thunk[1] = 0xb8;
+        std::memcpy(thunk + 2, &slot, sizeof(slot));
+        thunk[10] = 0xff;
+        thunk[11] = 0x20;
+        table[i] = thunk;
       }
+      table[12] = reinterpret_cast<void *>(&hDrawIndexed);
+      table[13] = reinterpret_cast<void *>(&hDraw);
+      table[14] = reinterpret_cast<void *>(&hMap);
+      table[15] = reinterpret_cast<void *>(&hUnmap);
+      table[20] = reinterpret_cast<void *>(&hDrawIndexedInstanced);
+      table[21] = reinterpret_cast<void *>(&hDrawInstanced);
+      table[48] = reinterpret_cast<void *>(&hUpdateSubresource);
+      DWORD old = 0;
+      if (!VirtualProtect(memory + kPage, kPage, PAGE_EXECUTE_READ, &old)) {
+        VirtualFree(memory, 0, MEM_RELEASE);
+        return nullptr;
+      }
+      return ours = table;
     }
   } // namespace
 
-  State &state() { return g_state; }
   Counters &counters() { return g_counters; }
   std::mutex &lock() { return g_lock; }
 
@@ -426,10 +335,10 @@ namespace urtx {
       return false;
     context->CopyResource(copy, buffer); // not hooked
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    bool ok = SUCCEEDED(original<MapFn>(context, 14)(context, copy, 0, D3D11_MAP_READ, 0, &mapped));
+    bool ok = SUCCEEDED(live<MapFn>(context, 14)(context, copy, 0, D3D11_MAP_READ, 0, &mapped));
     if (ok) {
       out.assign(static_cast<const uint8_t *>(mapped.pData), static_cast<const uint8_t *>(mapped.pData) + desc.ByteWidth);
-      original<UnmapFn>(context, 15)(context, copy, 0);
+      live<UnmapFn>(context, 15)(context, copy, 0);
       std::lock_guard l(g_lock);
       auto &b = g_buffers[buffer];
       b.desc = desc;
@@ -452,44 +361,33 @@ namespace urtx {
     }
   } // namespace
 
-  // Patches the context's current vtable (once per vtable). The runtime builds
-  // a context's vtables on the heap and may switch the object between them, so
-  // a capture window patches whichever one the context has when it opens.
-  void patchContext(void *c) {
-    void **vtable = *reinterpret_cast<void ***>(c);
-    if (g_originals.count(vtable))
-      return;
-    log("context interface %p vtable %p: DrawIndexed %p in %s", c, vtable, vtable[12], moduleOf(vtable[12]).c_str());
-    // ID3D11DeviceContext: 7 VSSetConstantBuffers, 8 PSSetShaderResources, 9 PSSetShader,
-    // 10 PSSetSamplers, 11 VSSetShader, 12 DrawIndexed, 13 Draw, 14 Map, 15 Unmap,
-    // 16 PSSetConstantBuffers, 17 IASetInputLayout, 18 IASetVertexBuffers,
-    // 19 IASetIndexBuffer, 20 DrawIndexedInstanced, 21 DrawInstanced,
-    // 24 IASetPrimitiveTopology, 35 OMSetBlendState, 44 RSSetViewports, 48 UpdateSubresource.
-    patch(c, 7, reinterpret_cast<void *>(&hVSSetConstantBuffers));
-    patch(c, 8, reinterpret_cast<void *>(&hPSSetShaderResources));
-    patch(c, 9, reinterpret_cast<void *>(&hPSSetShader));
-    patch(c, 10, reinterpret_cast<void *>(&hPSSetSamplers));
-    patch(c, 11, reinterpret_cast<void *>(&hVSSetShader));
-    patch(c, 12, reinterpret_cast<void *>(&hDrawIndexed));
-    patch(c, 13, reinterpret_cast<void *>(&hDraw));
-    patch(c, 14, reinterpret_cast<void *>(&hMap));
-    patch(c, 15, reinterpret_cast<void *>(&hUnmap));
-    patch(c, 16, reinterpret_cast<void *>(&hPSSetConstantBuffers));
-    patch(c, 17, reinterpret_cast<void *>(&hIASetInputLayout));
-    patch(c, 18, reinterpret_cast<void *>(&hIASetVertexBuffers));
-    patch(c, 19, reinterpret_cast<void *>(&hIASetIndexBuffer));
-    patch(c, 20, reinterpret_cast<void *>(&hDrawIndexedInstanced));
-    patch(c, 21, reinterpret_cast<void *>(&hDrawInstanced));
-    patch(c, 24, reinterpret_cast<void *>(&hIASetPrimitiveTopology));
-    patch(c, 35, reinterpret_cast<void *>(&hOMSetBlendState));
-    patch(c, 44, reinterpret_cast<void *>(&hRSSetViewports));
-    patch(c, 48, reinterpret_cast<void *>(&hUpdateSubresource));
-  }
-
-  void repatchContexts() {
-    for (void *c : g_contexts)
-      if (c)
-        patchContext(c);
+  void hookContexts() {
+    for (auto &c : g_contexts) {
+      if (!c.object)
+        continue;
+      void **&vtable = *reinterpret_cast<void ***>(c.object);
+      if (vtable == c.ours)
+        continue;
+      const bool again = c.ours != nullptr;
+      void **ours = tableFor(vtable);
+      if (!ours)
+        continue;
+      static int logged = 0;
+      if (logged++ < 16)
+        log("context %p %s vtable %p: DrawIndexed %p in %s", c.object, again ? "changed to" : "had", vtable, vtable[12],
+            moduleOf(vtable[12]).c_str());
+      c.theirs = vtable;
+      c.ours = ours;
+      vtable = ours;
+      if (again) {
+        // Maps and updates since the change went unseen: every buffer is read back.
+        std::lock_guard l(g_lock);
+        for (auto &b : g_buffers) {
+          b.second.valid = false;
+          b.second.mapped = nullptr;
+        }
+      }
+    }
   }
 
   bool install(ID3D11Device *device) {
@@ -499,7 +397,6 @@ namespace urtx {
     device->GetImmediateContext(&context);
     if (!context)
       return false;
-    g_state.context = context;
     // Every interface version of the device and the immediate context: the
     // runtime may implement them with distinct vtables, and Unity calls
     // through a newer one than GetImmediateContext's.
@@ -509,12 +406,12 @@ namespace urtx {
     for (int i = 0; i < 5; ++i)
       if (SUCCEEDED(device->QueryInterface(deviceIids[i], &devices[i + 1])))
         static_cast<IUnknown *>(devices[i + 1])->Release(); // the pointers only identify the interfaces
-    g_contexts[0] = context;
+    void *contexts[5] = {context};
     const IID contextIids[] = {__uuidof(ID3D11DeviceContext1), __uuidof(ID3D11DeviceContext2),
                                __uuidof(ID3D11DeviceContext3), __uuidof(ID3D11DeviceContext4)};
     for (int i = 0; i < 4; ++i)
-      if (SUCCEEDED(context->QueryInterface(contextIids[i], &g_contexts[i + 1])))
-        static_cast<IUnknown *>(g_contexts[i + 1])->Release();
+      if (SUCCEEDED(context->QueryInterface(contextIids[i], &contexts[i + 1])))
+        static_cast<IUnknown *>(contexts[i + 1])->Release();
     context->Release(); // Unity owns it
     for (void *d : devices) {
       if (!d)
@@ -526,15 +423,18 @@ namespace urtx {
       patch(d, 12, reinterpret_cast<void *>(&hCreateVertexShader));
       patch(d, 15, reinterpret_cast<void *>(&hCreatePixelShader));
     }
-    for (void *c : g_contexts)
-      if (c)
-        patchContext(c);
-    log("installed on device %p, immediate context %p: %zu distinct vtables", device, context, g_originals.size());
+    size_t hooked = 0;
+    for (void *c : contexts) {
+      bool known = !c;
+      for (size_t i = 0; i < hooked; ++i)
+        known |= g_contexts[i].object == c;
+      if (!known)
+        g_contexts[hooked++].object = c;
+    }
+    hookContexts();
+    log("installed on device %p, immediate context %p (%zu interface pointers)", device, context, hooked);
     return true;
   }
-
-  uint64_t stateCalls() { return g_stateCalls; }
-  uint64_t rehooks() { return g_rehooks; }
 
   void log(const char *format, ...) {
     if (!g_log) {
