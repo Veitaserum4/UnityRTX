@@ -21,21 +21,21 @@ A BepInEx plugin that brings path tracing to most modern Unity games, rendered b
 ## Requirements
 
 - BepInEx 5.x
-- A Unity 2019+ game that uses MonoBleedingEdge, on D3D11
+- A 64-bit Unity game that uses MonoBleedingEdge, on D3D11: Unity 2022.3 and newer, or 2020.3 to 2021.1
 - A Vulkan ray tracing GPU (Windows, or Linux through Proton)
 <img width="600" alt="image" src="https://github.com/user-attachments/assets/421d12cb-e19d-40bb-89ec-69da1370e653" />
 
 
 ## Installation
-Each push builds a ready-to-run package (the **Windows package** workflow in the repository's Actions
-tab):
+Download `UnityRTX-…-win-x64.zip` from the
+[latest release](https://github.com/Veitaserum4/UnityRTX/releases/latest) and extract it into the
+game's folder, beside its `.exe`. It holds BepInEx 5, the plugin, `UnityRTXHostPass.dll` and
+OpenRemix's runtime. The `plugin` zip is the plugin alone: `netstandard2.1/` is for Unity 2022.3 and
+newer, `net472/` for Unity 2020.3 to 2021.1.
 
-- `UnityRTX-win-x64-…`: BepInEx 5, the plugin, `UnityRTXHostPass.dll` and OpenRemix's runtime (its
-  nightly release). Extract it into the game's folder, beside its `.exe`.
-- `UnityRTX-plugin-…`: the plugin alone, for updating an install. `netstandard2.1/` is for Unity
-  2022.3 and newer, `net472/` for Unity 2020.3 to 2021.1.
-
-`scripts/ci/package.ps1` makes the same package locally. To install by hand:
+Each push also builds both packages, with OpenRemix's nightly runtime (the **Windows package**
+workflow in the repository's Actions tab). `scripts/ci/package.ps1` makes the same package locally.
+To install by hand:
 
 1. Install BepInEx 5 in your Unity game
 2. Put UnityRTX in `BepInEx/plugins/UnityRTX/`:
@@ -62,6 +62,11 @@ Edit `BepInEx/config/com.Unity.remix.cfg`, or use the Plugin tab in the F12 menu
 | Game | Profile |
 |------|---|
 | ULTRAKILL | ✅ `src/Games/Ultrakill/` |
+| ATLYSS | ✅ `src/Games/Atlyss/` |
+| PEAK | ✅ `src/Games/Peak/` |
+| REPO | ✅ `src/Games/Repo/` |
+| Getting Over It, White Knuckle | Default settings |
+| DUSK, Gloomwood, Risk of Rain 2 | Default settings, but the released builds don't support their Unity versions |
 
 Other Unity games run through the generic bridge without a profile. To add one, see
 [Contributing](#contributing).
