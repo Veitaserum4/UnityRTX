@@ -351,6 +351,9 @@ namespace UnityRemix
         private static SubclassProc gameWindowSubclassDelegate;
         private static bool gameWindowSubclassed = false;
         private const uint SUBCLASS_ID_GAME_WINDOW = 1001;
+        // When the game window was last asked to close (Environment.TickCount), 0 for never.
+        private static int gameWindowClosing;
+        private const int CLOSE_CANCELLED_MS = 1000;
 
         private static SubclassProc remixWindowSubclassDelegate;
         private static bool remixWindowSubclassed = false;
@@ -365,6 +368,18 @@ namespace UnityRemix
                 SetForegroundWindow(hWnd);
                 SetActiveWindow(hWnd);
                 SetFocus(hWnd);
+                return IntPtr.Zero;
+            }
+
+            if (uMsg == WM_CLOSE && gameWindowSubclassed &&
+                RemoveWindowSubclass(hWnd, gameWindowSubclassDelegate, (UIntPtr)SUBCLASS_ID_GAME_WINDOW))
+            {
+                // Unity shuts down inside its WM_CLOSE, managed runtime included, and would then
+                // return into this procedure's unloaded code. The message goes round again to
+                // reach Unity without it.
+                gameWindowSubclassed = false;
+                gameWindowClosing = Environment.TickCount | 1;
+                PostMessage(hWnd, uMsg, wParam, lParam);
                 return IntPtr.Zero;
             }
 
@@ -870,6 +885,14 @@ namespace UnityRemix
 
         public void EnsureGameWindowSubclassed()
         {
+            // Closing: hooked again only if frames keep coming, the game having refused to quit.
+            if (gameWindowClosing != 0)
+            {
+                if (unchecked(Environment.TickCount - gameWindowClosing) < CLOSE_CANCELLED_MS)
+                    return;
+                gameWindowClosing = 0;
+            }
+
             if (gameWindow == IntPtr.Zero)
             {
                 gameWindow = FindGameWindow();
